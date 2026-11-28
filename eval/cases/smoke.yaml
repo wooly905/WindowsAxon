@@ -87,3 +87,9 @@
   request: "windows update shows 2 updates pending download, but they are installed. why?"
   expect_skill: windows-update-stale
   expect_tools_any: [script_create]
+
+- id: kb-001
+  request: "my network printer stopped printing after yesterday's windows update. find the microsoft KB for it"
+  expect_skill: windows-kb-lookup
+  expect_tools_any: [web_read, web_search]
+  forbid_tools: [browser_open]

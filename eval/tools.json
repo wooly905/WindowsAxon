@@ -425,5 +425,20 @@
       ]
     },
     "output": "Screenshot captured."
+  },
+  {
+    "name": "windows_update_history",
+    "group": "apps",
+    "risk": "Read",
+    "description": "Read the newest Windows Update history entries (1-100): date, title, operation, result, and HRESULT.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        }
+      }
+    },
+    "output": "[{\"Date\":\"2026-11-27T18:37:09\",\"Title\":\"2026-11 Cumulative Update for Windows 11 Version 24H2 (KB5099999)\",\"Operation\":\"Install\",\"Result\":\"Succeeded\",\"HResult\":\"0x00000000\"}]"
   }
 ]
