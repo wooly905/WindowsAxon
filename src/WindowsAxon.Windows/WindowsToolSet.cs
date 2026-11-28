@@ -32,6 +32,7 @@ public sealed class WindowsToolSet : IDisposable
         var registry = new RegistryTools(journal, session);
         var settings = new SettingsTools(journal, session);
         var software = new SoftwareTools();
+        var windowsUpdate = new WindowsUpdateTools(dataFolder, session);
         var utilities = new UtilityTools();
         var ui = new DesktopUiTools(resolveWindow, emergencyStop, inputActive);
         var paint = new PaintTools(ui, skills);
@@ -44,6 +45,7 @@ public sealed class WindowsToolSet : IDisposable
             registry,
             settings,
             software,
+            windowsUpdate,
             utilities,
             _browser,
             _web,
@@ -57,7 +59,7 @@ public sealed class WindowsToolSet : IDisposable
         }
 
         ToolRegistration.Add(catalog, new UndoTools(journal, [files, registry, settings], session));
-        _rules = [_browser, ui, paint, scripts, software, utilities, new UndoApprovalRule(journal)];
+        _rules = [_browser, ui, paint, scripts, software, windowsUpdate, utilities, new UndoApprovalRule(journal)];
     }
 
     /// <summary>Registers the tools of a connected MCP server. Dispose closes its connection.</summary>

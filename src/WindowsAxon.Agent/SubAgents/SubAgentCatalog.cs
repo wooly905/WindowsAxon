@@ -39,7 +39,7 @@ public static class SubAgentCatalog
             ["printers"],
             []),
         new("apps",
-            "list apps, find and install apps with winget; open Settings pages, Control Panel items, and management consoles such as Disk Management or Device Manager for the user to see",
+            "list apps, find and install apps with winget; scan, download, and install Windows updates and read update history; open Settings pages, Control Panel items, and management consoles such as Disk Management or Device Manager for the user to see",
             ["apps", "settings"],
             [
                 "For Windows management consoles, use admin_tool_open. Disk Management is diskmgmt.msc; Device Manager is devmgmt.msc.",

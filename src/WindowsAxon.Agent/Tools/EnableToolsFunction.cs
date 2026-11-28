@@ -20,7 +20,7 @@ public sealed class EnableToolsFunction : AIFunction
         ["devices"] = "volume, brightness, power plan",
         ["settings"] = "open Settings pages, Control Panel items, Disk Management (diskmgmt.msc), Device Manager, and management consoles via admin_tool_open for the user to see; cannot read values from them",
         ["network"] = "network configuration, ping, DNS, ports",
-        ["apps"] = "list apps, refresh the app index, find and install apps with winget",
+        ["apps"] = "list apps, refresh the app index, find and install apps with winget; scan, download, and install Windows updates and read update history",
         ["browser"] = "show and control a web page in Chrome or Edge when the user asks to open a site or work in a page",
         ["web"] = "search and read public web pages in a hidden browser; no window is shown",
         ["desktop_ui"] = "control an open app or Settings window (ui_snapshot, ui_click, ui_type, ui_press_keys); draw in Paint. Use when the user asks to work in a window or when a PowerShell script fails or cannot do the task",
