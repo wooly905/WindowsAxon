@@ -289,6 +289,14 @@ public partial class ChatViewModel : ObservableObject
         }
     }
 
+    public void ShowToolFailed(string tool, string error)
+    {
+        if (IsBusy && running is { } conversation)
+        {
+            Add(conversation, "", $"{tool} failed: {error}", MessageKind.Event);
+        }
+    }
+
     private static string CalledText(string tool, string summary) =>
         string.IsNullOrEmpty(summary) ? $"Called {tool}" : $"Called {tool}: {summary}";
 
@@ -305,6 +313,9 @@ public partial class ChatViewModel : ObservableObject
     public void ShowRemoteTool(string callerNode, string tool, string summary) =>
         Add(For(callerNode), "", $"[{callerNode}] {CalledText(tool, summary)}", MessageKind.Event);
 
+    public void ShowRemoteToolFailed(string callerNode, string tool, string error) =>
+        Add(For(callerNode), "", $"[{callerNode}] {tool} failed: {error}", MessageKind.Event);
+
     public void ShowRemoteResponse(string callerNode, RunStatus status, string text)
     {
         var conversation = For(callerNode);
@@ -317,6 +328,14 @@ public partial class ChatViewModel : ObservableObject
         var conversation = For(callerNode);
         AddDividerIfNeeded(conversation);
         Add(conversation, $"From {callerNode}", $"Received file {fileName} ({FormatByteSize(sizeBytes)})\nSaved to {savedPath}");
+        MarkUnread(conversation);
+    }
+
+    public void ShowRemoteFileFailed(string callerNode, string fileName, long sizeBytes, string error)
+    {
+        var conversation = For(callerNode);
+        AddDividerIfNeeded(conversation);
+        Add(conversation, $"Error (from {callerNode})", $"File {fileName} ({FormatByteSize(sizeBytes)}) was not saved: {error}");
         MarkUnread(conversation);
     }
 

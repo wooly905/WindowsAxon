@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using WindowsAxon.Agent;
 using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Audit;
+using WindowsAxon.Agent.Guard;
 using WindowsAxon.Agent.Selection;
 using WindowsAxon.Agent.Settings;
 using WindowsAxon.Agent.Skills;
@@ -123,6 +124,9 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     /// <summary>A tool call started: the tool name and a short text that says what the call does.</summary>
     public event Action<string, string>? ToolStarted;
 
+    /// <summary>A tool call failed: the tool name and the first line of its error.</summary>
+    public event Action<string, string>? ToolFailed;
+
     /// <summary>A message for the chat event list, for example an MCP server that did not connect.</summary>
     public event Action<string>? Notice;
 
@@ -134,9 +138,13 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     public event Action<string, string, string>? RemoteToolStarted;
 
+    public event Action<string, string, string>? RemoteToolFailed;
+
     public event Action<string, RunStatus, string>? RemoteResponseSent;
 
     public event Action<ReceivedFileInfo>? FileReceived;
+
+    public event Action<FileReceiveFailure>? FileReceiveFailed;
 
     public IReadOnlyList<string> OnlinePeers => _meshNode?.OnlinePeers ?? [];
 
@@ -363,7 +371,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                               {
                                                   _activeLocalTools?.Add(tool);
                                                   ToolStarted?.Invoke(tool, summary);
-                                              });
+                                              },
+                                              (tool, error) => ToolFailed?.Invoke(tool, error));
             var toolNames = catalog.Entries.Select(e => e.Name).ToHashSet();
             // Off the UI thread: loading reads every SKILL.md.
             var skills = await Task.Run(() => SkillCatalog.LoadAsync([(BuiltInSkillsFolder, true), (UserSkillsFolder, false)],
@@ -828,6 +837,17 @@ appTools,
                              ["mesh_receive_file"]);
             FileReceived?.Invoke(info);
         };
+        files.FileReceiveFailed += failure =>
+        {
+            TryAppendHistory(ChatDirection.Incoming,
+                             failure.CallerNode,
+                             $"File transfer: {failure.FileName} ({failure.SizeBytes:N0} bytes)",
+                             $"Not saved: {failure.Error}",
+                             RunStatus.Failed,
+                             1,
+                             ["mesh_receive_file"]);
+            FileReceiveFailed?.Invoke(failure);
+        };
 
         node.PeersChanged += peers => PeersChanged?.Invoke(peers);
         node.ConnectionStateChanged += (state, message) => MeshStateChanged?.Invoke(state, message);
@@ -1180,6 +1200,13 @@ appTools,
                                                       activeTask.ReportToolStarted(tool);
                                                       RemoteToolStarted?.Invoke(activeTask.CallerNode, tool, summary);
                                                   }
+                                              },
+                                              (tool, error) =>
+                                              {
+                                                  if (binding.CurrentTask is { } activeTask)
+                                                  {
+                                                      RemoteToolFailed?.Invoke(activeTask.CallerNode, tool, error);
+                                                  }
                                               });
             var toolNames = catalog.Entries.Select(e => e.Name).ToHashSet();
             var skills = await Task.Run(() => SkillCatalog.LoadAsync([(BuiltInSkillsFolder, true), (UserSkillsFolder, false)],
@@ -1393,22 +1420,48 @@ appTools,
             Task.FromResult(false);
     }
 
-    private sealed class ToolStartAuditLog(IAuditLog inner, Action<string, string> toolStarted) : IAuditLog
+    internal sealed class ToolStartAuditLog(IAuditLog inner,
+                                            Action<string, string> toolStarted,
+                                            Action<string, string> toolFailed) : IAuditLog
     {
+        private const int MaxFailureChars = 300;
         private readonly ToolCallDescriber _describer = new();
 
         public void Write(AuditEntry entry)
         {
             inner.Write(entry);
+            var tool = entry.Agent is null ? entry.Tool : $"{entry.Agent}: {entry.Tool}";
             if (entry.Kind == "call_start")
             {
-                toolStarted(entry.Agent is null ? entry.Tool : $"{entry.Agent}: {entry.Tool}",
-                            _describer.Describe(entry.Tool, entry.Arguments));
+                toolStarted(tool, _describer.Describe(entry.Tool, entry.Arguments));
+                return;
             }
-            else
+
+            _describer.Remember(entry);
+            if (FailureText(entry) is { } failure)
             {
-                _describer.Remember(entry);
+                toolFailed(tool, failure);
             }
+        }
+
+        /// <summary>The first line of a failed call's error, or null when the call did not fail. A user stop is not a failure.</summary>
+        internal static string? FailureText(AuditEntry entry)
+        {
+            if (entry.Kind != "call" || entry.Success != false || entry.Status == "cancelled")
+            {
+                return null;
+            }
+
+            var text = entry.Result ?? entry.Status ?? "failed";
+            if (text.StartsWith("Error: ", StringComparison.Ordinal))
+            {
+                text = text["Error: ".Length..];
+            }
+
+            var newline = text.IndexOfAny(['\r', '\n']);
+            text = newline >= 0 ? text[..newline] : text;
+            text = text.Length > MaxFailureChars ? text[..MaxFailureChars] + "…" : text;
+            return CardNumberMasker.Mask(text);
         }
     }
 }

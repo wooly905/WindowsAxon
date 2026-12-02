@@ -154,6 +154,21 @@ public sealed class MeshInfrastructureTests : IDisposable
         Assert.True(File.Exists(transfer1.SavedPath));
         Assert.True(File.Exists(transfer2.SavedPath));
 
+        // destinationPath saves into the given remote folder, creating it if missing.
+        var customFolder = Path.Combine(_tempDir, "custom-dest", "inbox");
+        var transfer3 = await filesA.SendFileAsync("Computer B", srcPath, customFolder, cancellationToken: ct);
+        Assert.Equal(Path.Combine(customFolder, "duck.pdf"), transfer3.SavedPath);
+        Assert.Equal(payload, await File.ReadAllBytesAsync(transfer3.SavedPath, ct));
+
+        // A relative destinationPath is rejected by the receiver, which reports the failure locally.
+        var failureTcs = new TaskCompletionSource<FileReceiveFailure>(TaskCreationOptions.RunContinuationsAsynchronously);
+        filesB.FileReceiveFailed += f => failureTcs.TrySetResult(f);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => filesA.SendFileAsync("Computer B", srcPath, "relative\\dir", cancellationToken: ct));
+        var failure = await failureTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Computer A", failure.CallerNode);
+        Assert.Equal("duck.pdf", failure.FileName);
+        Assert.Contains("not an absolute folder path", failure.Error);
+
         // 7. Cross-node Artifact publish + pull over Stream.
         var handle = await artifactsB.PublishFileAsync(transfer1.SavedPath, "report.pdf", ct);
         Assert.True(ArtifactHandle.TryParse(handle, out var host, out _));
@@ -244,6 +259,14 @@ public sealed class MeshInfrastructureTests : IDisposable
         // Past 72 hours -> pruned automatically.
         Assert.Equal(1, store.PruneExpired(meta.CreatedUtc.AddHours(73)));
         Assert.False(store.TryGet(meta.ArtifactId, out _, out _, now: meta.CreatedUtc.AddHours(73)));
+    }
+
+    [Fact]
+    public void DiskSpaceRejectsRequestsLargerThanFreeSpace()
+    {
+        DiskSpace.EnsureFree(_tempDir, 1);
+        var ex = Assert.Throws<IOException>(() => DiskSpace.EnsureFree(_tempDir, long.MaxValue));
+        Assert.StartsWith("Not enough disk space", ex.Message);
     }
 
     [Fact]

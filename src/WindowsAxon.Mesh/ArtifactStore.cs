@@ -41,10 +41,9 @@ public static class ArtifactHandle
     }
 }
 
-/// <summary>Local artifact store with 1 GB per-file limit and 72-hour automatic expiration.</summary>
+/// <summary>Local artifact store with 72-hour automatic expiration.</summary>
 public sealed class ArtifactStore
 {
-    public const long MaxArtifactBytes = 1024L * 1024 * 1024; // 1 GB
     public static readonly TimeSpan DefaultRetention = TimeSpan.FromHours(72);
 
     private readonly string _folder;
@@ -75,12 +74,8 @@ public sealed class ArtifactStore
             throw new FileNotFoundException("Source file does not exist.", fullSource);
         }
 
-        if (info.Length > MaxArtifactBytes)
-        {
-            throw new ArgumentException($"Artifact exceeds the maximum size of {MaxArtifactBytes / (1024 * 1024)} MB.");
-        }
-
         Directory.CreateDirectory(_folder);
+        DiskSpace.EnsureFree(_folder, info.Length);
         var id = Guid.NewGuid().ToString("N");
         var dataPath = DataPath(id);
         var tempPath = $"{dataPath}.part";
@@ -103,11 +98,6 @@ public sealed class ArtifactStore
                     }
 
                     total += read;
-                    if (total > MaxArtifactBytes)
-                    {
-                        throw new InvalidOperationException("Artifact exceeded maximum allowed size.");
-                    }
-
                     hasher.AppendData(buffer, 0, read);
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                 }
@@ -291,10 +281,20 @@ public sealed class ArtifactService
         await using var stream = await _transport.OpenStreamAsync(hostNode, FetchTopic, openMeta, context, cancellationToken);
         var meta = stream.AcceptMetadata.Deserialize<ArtifactMetadata>(MeshEnvelope.JsonOptions)
             ?? throw new InvalidDataException("Missing artifact metadata in stream accept.");
-        if (meta.SizeBytes is < 0 or > ArtifactStore.MaxArtifactBytes)
+        if (meta.SizeBytes < 0)
         {
-            await stream.FailAsync("Artifact exceeds maximum allowed size.", CancellationToken.None);
-            throw new InvalidOperationException("Artifact exceeds maximum allowed size.");
+            await stream.FailAsync("Invalid artifact size.", CancellationToken.None);
+            throw new InvalidDataException("Invalid artifact size.");
+        }
+
+        try
+        {
+            DiskSpace.EnsureFree(Path.GetDirectoryName(fullDest)!, meta.SizeBytes);
+        }
+        catch (IOException ex)
+        {
+            await stream.FailAsync(ex.Message, CancellationToken.None);
+            throw;
         }
 
         var tempPath = $"{fullDest}.{Guid.NewGuid():N}.part";
@@ -307,7 +307,7 @@ public sealed class ArtifactService
                 await foreach (var chunk in stream.ReadChunksAsync(cancellationToken))
                 {
                     received += chunk.Length;
-                    if (received > ArtifactStore.MaxArtifactBytes || received > meta.SizeBytes)
+                    if (received > meta.SizeBytes)
                     {
                         throw new InvalidDataException("Artifact stream exceeded declared size.");
                     }

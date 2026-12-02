@@ -49,13 +49,14 @@ internal sealed class MeshTools(Func<IMeshNode?> getNode,
 
     [Tool("mesh_send_file",
           "files",
-          "Send a local file to another online WindowsAxon computer. Saved into the remote computer's Downloads\\WindowsAxon folder. Maximum size 1 GB.",
+          "Send a local file of any size to another online WindowsAxon computer. destinationPath is an absolute folder on the remote computer (created if missing); omit it to save into the remote Downloads\\WindowsAxon folder. Never overwrites: a name collision gets a numbered suffix.",
           RiskLevel.Change,
-          timeoutSeconds: 600,
+          timeoutSeconds: 3600,
           alwaysInclude: true,
           outbound: true)]
     public async Task<object> SendFileAsync(string targetNode,
                                             string sourcePath,
+                                            string? destinationPath = null,
                                             CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetNode);
@@ -67,6 +68,7 @@ internal sealed class MeshTools(Func<IMeshNode?> getNode,
         var lastBucket = -1;
         var result = await files.SendFileAsync(resolved,
                                                sourcePath,
+                                               destinationPath,
                                                getCallContext(),
                                                onProgress: (sent, total) =>
                                                {
@@ -215,8 +217,9 @@ internal sealed class MeshTools(Func<IMeshNode?> getNode,
 
     [Tool("mesh_artifact_publish",
           "files",
-          "Publish a local file to this computer's artifact store (kept for 72 hours, max 1 GB) and return an artifact://<node>/<id> handle that other computers can fetch directly.",
-          RiskLevel.Change)]
+          "Publish a local file to this computer's artifact store (kept for 72 hours) and return an artifact://<node>/<id> handle that other computers can fetch directly.",
+          RiskLevel.Change,
+          timeoutSeconds: 600)]
     public async Task<object> PublishArtifactAsync(string sourcePath,
                                                    string? fileName = null,
                                                    CancellationToken cancellationToken = default)
@@ -233,7 +236,7 @@ internal sealed class MeshTools(Func<IMeshNode?> getNode,
           "files",
           "Fetch an artifact://<node>/<id> handle from another online computer directly to a local path (defaults to Downloads\\WindowsAxon).",
           RiskLevel.Change,
-          timeoutSeconds: 600,
+          timeoutSeconds: 3600,
           outbound: true)]
     public async Task<object> FetchArtifactAsync(string handleUri,
                                                  string? destinationPath = null,

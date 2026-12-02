@@ -50,16 +50,22 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         _service.EmergencyStopRequested += () => DispatcherQueue.TryEnqueue(() => ViewModel.SendCommand.Cancel());
         _service.InputActiveChanged += active => DispatcherQueue.TryEnqueue(() => InputBanner.Visibility = active ? Visibility.Visible : Visibility.Collapsed);
         _service.ToolStarted += (tool, summary) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowTool(tool, summary));
+        _service.ToolFailed += (tool, error) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowToolFailed(tool, error));
         _service.Notice += message => DispatcherQueue.TryEnqueue(() => ViewModel.AddEvent(message));
         _service.PeersChanged += peers => DispatcherQueue.TryEnqueue(() => RefreshOnlinePeers(peers));
         _service.MeshStateChanged += (_, _) => DispatcherQueue.TryEnqueue(RefreshMeshStatus);
         _service.RemoteRequestReceived += (caller, prompt) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteRequest(caller, prompt));
         _service.RemoteToolStarted += (caller, tool, summary) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteTool(caller, tool, summary));
+        _service.RemoteToolFailed += (caller, tool, error) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteToolFailed(caller, tool, error));
         _service.RemoteResponseSent += (caller, status, text) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteResponse(caller, status, text));
         _service.FileReceived += info => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteFileReceived(info.CallerNode,
                                                                                                            info.FileName,
                                                                                                            info.SizeBytes,
                                                                                                            info.SavedPath));
+        _service.FileReceiveFailed += failure => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteFileFailed(failure.CallerNode,
+                                                                                                                 failure.FileName,
+                                                                                                                 failure.SizeBytes,
+                                                                                                                 failure.Error));
         // Deferred so the list is not rebuilt inside its own ItemClick handler.
         ViewModel.UnreadChanged += () => DispatcherQueue.TryEnqueue(() => RefreshOnlinePeers(_service.OnlinePeers));
         ViewModel.PropertyChanged += (_, e) =>
