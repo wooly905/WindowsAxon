@@ -152,7 +152,7 @@ public class EndpointFactoryTests
         var settings = new ModelSettings
         {
             Endpoints = new() { ["e"] = new EndpointSettings { BaseUrl = $"http://localhost:{port}/v1" } },
-            Chat = new ChatSettings { Endpoint = "e", Model = $"named-{Guid.NewGuid():N}" }
+            Chat = new ChatSettings { Endpoint = "e", Model = $"named-{Guid.NewGuid():N}", Thinking = false }
         };
         var requests = new List<(string Path, JsonObject Body)>();
         var serving = ServeAsync();

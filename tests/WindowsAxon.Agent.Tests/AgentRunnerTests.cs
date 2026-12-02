@@ -1,3 +1,5 @@
+using System.ClientModel;
+using System.ClientModel.Primitives;
 using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Settings;
 using WindowsAxon.Agent.Tests.Fakes;
@@ -398,6 +400,40 @@ public class AgentRunnerTests
         var result = await runner.RunAsync("hi", cancellationToken: Ct);
 
         Assert.Equal(RunStatus.Failed, result.Status);
+        Assert.StartsWith("The model service is busy or not available.", result.Text);
+    }
+
+    private static ClientResultException HttpError(int status, string message)
+    {
+        var response = Substitute.For<PipelineResponse>();
+        response.Status.Returns(status);
+        return new ClientResultException(message, response);
+    }
+
+    [Theory]
+    [InlineData("HTTP 400 (: )\n\n\"llama3.2\" does not support thinking")]
+    [InlineData("HTTP 400 (invalid_request_error: unsupported_parameter)\nUnsupported parameter: 'reasoning_effort' is not supported with this model.")]
+    public async Task Rejected_reasoning_effort_tells_the_user_to_turn_off_thinking(string message)
+    {
+        var model = new ScriptedChatClient().ReplyWith((_, _) => throw HttpError(400, message));
+        var (runner, _, _, _) = await Create(model, new ChatSettings { Thinking = true });
+
+        var result = await runner.RunAsync("hi", cancellationToken: Ct);
+
+        Assert.Equal(RunStatus.Failed, result.Status);
+        Assert.StartsWith(AgentRunner.ThinkingNotSupportedError, result.Text);
+    }
+
+    [Theory]
+    [InlineData(true, 500)]
+    [InlineData(false, 400)]
+    public async Task Other_model_errors_keep_the_generic_message(bool thinking, int status)
+    {
+        var model = new ScriptedChatClient().ReplyWith((_, _) => throw HttpError(status, "\"llama3.2\" does not support thinking"));
+        var (runner, _, _, _) = await Create(model, new ChatSettings { Thinking = thinking });
+
+        var result = await runner.RunAsync("hi", cancellationToken: Ct);
+
         Assert.StartsWith("The model service is busy or not available.", result.Text);
     }
 }

@@ -86,8 +86,6 @@ public partial class ChatViewModel : ObservableObject
         this.clock = clock ?? (() => DateTimeOffset.Now);
         Input = "";
         Status = "";
-        local.Messages.Add(new("WindowsAxon",
-                               "Try an English request such as 'show disk usage', 'check my network', 'open Paint', or 'close Paint'. WindowsAxon offers Windows, file, browser, desktop, Paint, and script tools."));
         Active = local;
     }
 
@@ -282,14 +280,17 @@ public partial class ChatViewModel : ObservableObject
         SetLocalAwaitingReply(false);
     }
 
-    public void ShowTool(string tool)
+    public void ShowTool(string tool, string summary)
     {
         if (IsBusy && running is { } conversation)
         {
             Status = tool;
-            Add(conversation, "", $"Called {tool}", MessageKind.Event);
+            Add(conversation, "", CalledText(tool, summary), MessageKind.Event);
         }
     }
+
+    private static string CalledText(string tool, string summary) =>
+        string.IsNullOrEmpty(summary) ? $"Called {tool}" : $"Called {tool}: {summary}";
 
     public void AddEvent(string text) => Add(Active, "", text, MessageKind.Event);
 
@@ -301,8 +302,8 @@ public partial class ChatViewModel : ObservableObject
         MarkUnread(conversation);
     }
 
-    public void ShowRemoteTool(string callerNode, string tool) =>
-        Add(For(callerNode), "", $"[{callerNode}] Called {tool}", MessageKind.Event);
+    public void ShowRemoteTool(string callerNode, string tool, string summary) =>
+        Add(For(callerNode), "", $"[{callerNode}] {CalledText(tool, summary)}", MessageKind.Event);
 
     public void ShowRemoteResponse(string callerNode, RunStatus status, string text)
     {

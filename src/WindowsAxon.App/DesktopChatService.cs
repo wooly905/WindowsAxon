@@ -120,7 +120,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     public event Action<bool>? InputActiveChanged;
 
-    public event Action<string>? ToolStarted;
+    /// <summary>A tool call started: the tool name and a short text that says what the call does.</summary>
+    public event Action<string, string>? ToolStarted;
 
     /// <summary>A message for the chat event list, for example an MCP server that did not connect.</summary>
     public event Action<string>? Notice;
@@ -131,7 +132,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     public event Action<string, string>? RemoteRequestReceived;
 
-    public event Action<string, string>? RemoteToolStarted;
+    public event Action<string, string, string>? RemoteToolStarted;
 
     public event Action<string, RunStatus, string>? RemoteResponseSent;
 
@@ -354,14 +355,14 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                                    () => _meshOrchestrator,
                                                    () => EffectiveMeshNodeName,
                                                    () => _currentCallContext.Value,
-                                                   msg => ToolStarted?.Invoke(msg)));
+                                                   msg => ToolStarted?.Invoke(msg, "")));
             }
             var mcpAgents = await AddMcpServersAsync(catalog, _toolSet, cancellationToken);
             var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs")),
-                                              tool =>
+                                              (tool, summary) =>
                                               {
                                                   _activeLocalTools?.Add(tool);
-                                                  ToolStarted?.Invoke(tool);
+                                                  ToolStarted?.Invoke(tool, summary);
                                               });
             var toolNames = catalog.Entries.Select(e => e.Name).ToHashSet();
             // Off the UI thread: loading reads every SKILL.md.
@@ -973,7 +974,7 @@ appTools,
                                                        tool =>
                                                        {
                                                            tools.Add(tool);
-                                                           ToolStarted?.Invoke($"[{targetNode}] {tool}");
+                                                           ToolStarted?.Invoke($"[{targetNode}] {tool}", "");
                                                        },
                                                        (req, ct) => AskRemoteApprovalAsync(targetNode, req, ct),
                                                        cancellationToken);
@@ -1163,7 +1164,7 @@ appTools,
                                                        if (binding.CurrentTask is { } activeTask)
                                                        {
                                                            activeTask.ReportToolStarted(tool);
-                                                           RemoteToolStarted?.Invoke(activeTask.CallerNode, tool);
+                                                           RemoteToolStarted?.Invoke(activeTask.CallerNode, tool, "");
                                                        }
                                                    }));
             }
@@ -1171,13 +1172,13 @@ appTools,
             // Before toolNames: skills that list MCP tools need them in the catalog.
             var mcpAgents = await AddMcpServersAsync(catalog, toolSet, cancellationToken);
             var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs")),
-                                              tool =>
+                                              (tool, summary) =>
                                               {
                                                   binding.CurrentTools?.Add(tool);
                                                   if (binding.CurrentTask is { } activeTask)
                                                   {
                                                       activeTask.ReportToolStarted(tool);
-                                                      RemoteToolStarted?.Invoke(activeTask.CallerNode, tool);
+                                                      RemoteToolStarted?.Invoke(activeTask.CallerNode, tool, summary);
                                                   }
                                               });
             var toolNames = catalog.Entries.Select(e => e.Name).ToHashSet();
@@ -1392,14 +1393,21 @@ appTools,
             Task.FromResult(false);
     }
 
-    private sealed class ToolStartAuditLog(IAuditLog inner, Action<string> toolStarted) : IAuditLog
+    private sealed class ToolStartAuditLog(IAuditLog inner, Action<string, string> toolStarted) : IAuditLog
     {
+        private readonly ToolCallDescriber _describer = new();
+
         public void Write(AuditEntry entry)
         {
             inner.Write(entry);
             if (entry.Kind == "call_start")
             {
-                toolStarted(entry.Agent is null ? entry.Tool : $"{entry.Agent}: {entry.Tool}");
+                toolStarted(entry.Agent is null ? entry.Tool : $"{entry.Agent}: {entry.Tool}",
+                            _describer.Describe(entry.Tool, entry.Arguments));
+            }
+            else
+            {
+                _describer.Remember(entry);
             }
         }
     }

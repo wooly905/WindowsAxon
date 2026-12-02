@@ -49,12 +49,12 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         ViewModel = new ChatViewModel(_service);
         _service.EmergencyStopRequested += () => DispatcherQueue.TryEnqueue(() => ViewModel.SendCommand.Cancel());
         _service.InputActiveChanged += active => DispatcherQueue.TryEnqueue(() => InputBanner.Visibility = active ? Visibility.Visible : Visibility.Collapsed);
-        _service.ToolStarted += tool => DispatcherQueue.TryEnqueue(() => ViewModel.ShowTool(tool));
+        _service.ToolStarted += (tool, summary) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowTool(tool, summary));
         _service.Notice += message => DispatcherQueue.TryEnqueue(() => ViewModel.AddEvent(message));
         _service.PeersChanged += peers => DispatcherQueue.TryEnqueue(() => RefreshOnlinePeers(peers));
         _service.MeshStateChanged += (_, _) => DispatcherQueue.TryEnqueue(RefreshMeshStatus);
         _service.RemoteRequestReceived += (caller, prompt) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteRequest(caller, prompt));
-        _service.RemoteToolStarted += (caller, tool) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteTool(caller, tool));
+        _service.RemoteToolStarted += (caller, tool, summary) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteTool(caller, tool, summary));
         _service.RemoteResponseSent += (caller, status, text) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteResponse(caller, status, text));
         _service.FileReceived += info => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteFileReceived(info.CallerNode,
                                                                                                            info.FileName,
@@ -210,6 +210,41 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         }
 
         UpdateBar.IsOpen = false;
+    }
+
+    private const string CopyGlyph = "";
+    private const string CheckGlyph = "";
+
+    private async void CopyMessage_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: ChatMessageView message, Content: FontIcon icon })
+        {
+            return;
+        }
+
+        var package = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(message.Text);
+        try
+        {
+            global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            ViewModel.AddEvent("Could not copy the message: another app is using the clipboard.");
+            return;
+        }
+
+        // Another click within 2 seconds restarts the timer; only the newest click restores the copy icon.
+        var click = new object();
+        icon.Tag = click;
+        icon.Glyph = CheckGlyph;
+        icon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorSuccessBrush"];
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        if (ReferenceEquals(icon.Tag, click))
+        {
+            icon.Glyph = CopyGlyph;
+            icon.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        }
     }
 
     private static void OpenReleasePage(ReleaseInfo release)

@@ -96,6 +96,7 @@ public sealed class AgentFactory(AgentDependencies dependencies)
             Policy = policy,
             Approvals = approvals,
             Tools = tools,
+            Thinking = dependencies.Chat.Thinking,
         };
     }
 

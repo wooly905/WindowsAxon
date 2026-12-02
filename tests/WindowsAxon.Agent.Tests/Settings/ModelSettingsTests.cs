@@ -42,7 +42,8 @@ public class ModelSettingsTests
         Assert.Equal(StepMode.Structured, settings.Chat.StepMode);
         Assert.Equal(ArgsSchemaMode.PerTool, settings.Chat.ArgsSchema);
         Assert.Equal(14, settings.Chat.MaxActiveTools);
-        Assert.False(settings.Chat.Thinking);
+        Assert.True(settings.Chat.Thinking);
+        Assert.Equal("medium", settings.Chat.ReasoningEffort);
         Assert.False(settings.IsChatRemote);
         Assert.Equal(EndpointApi.Automatic, settings.ChatEndpoint.Api);
         Assert.False(settings.UsesResponsesApi);

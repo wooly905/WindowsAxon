@@ -9,20 +9,29 @@
             <local:ChatTemplateSelector x:Key="ChatTemplates">
                 <local:ChatTemplateSelector.Message>
                     <DataTemplate>
-                        <Border Background="{Binding Background}" BorderBrush="{Binding BorderBrush}" BorderThickness="{Binding BorderThickness}" CornerRadius="16" Padding="14,10" Margin="{Binding Margin}" HorizontalAlignment="{Binding Alignment}">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="{Binding Speaker}" Visibility="{Binding SpeakerVisibility}" FontWeight="SemiBold" Foreground="{Binding Foreground}" />
-                                <local:MarkdownMessage Text="{Binding Text}" IsMarkdown="{Binding IsMarkdown}" FontSize="{ThemeResource ControlContentThemeFontSize}" Foreground="{Binding Foreground}" HorizontalContentAlignment="Stretch" />
-                            </StackPanel>
-                        </Border>
+                        <StackPanel Spacing="2" Margin="{Binding Margin}" HorizontalAlignment="{Binding Alignment}">
+                            <Border Background="{Binding Background}" BorderBrush="{Binding BorderBrush}" BorderThickness="{Binding BorderThickness}" CornerRadius="16" Padding="14,10">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding Speaker}" Visibility="{Binding SpeakerVisibility}" FontWeight="SemiBold" Foreground="{Binding Foreground}" />
+                                    <local:MarkdownMessage Text="{Binding Text}" IsMarkdown="{Binding IsMarkdown}" FontSize="{ThemeResource ControlContentThemeFontSize}" Foreground="{Binding Foreground}" HorizontalContentAlignment="Stretch" />
+                                </StackPanel>
+                            </Border>
+                            <Button Click="CopyMessage_Click" HorizontalAlignment="{Binding Alignment}" Padding="6,4" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Copy" AutomationProperties.Name="Copy message">
+                                <FontIcon Glyph="&#xE8C8;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Button>
+                        </StackPanel>
                     </DataTemplate>
                 </local:ChatTemplateSelector.Message>
                 <local:ChatTemplateSelector.Event>
                     <DataTemplate>
-                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Margin="0,0,0,10">
-                            <FontIcon Glyph="&#xE90F;" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                            <TextBlock Text="{Binding Text}" FontSize="11" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
+                        <Grid ColumnSpacing="6" HorizontalAlignment="Left" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE90F;" FontSize="11" VerticalAlignment="Top" Margin="0,2,0,0" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="11" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
                     </DataTemplate>
                 </local:ChatTemplateSelector.Event>
                 <local:ChatTemplateSelector.Divider>

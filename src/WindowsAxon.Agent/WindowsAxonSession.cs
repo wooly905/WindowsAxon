@@ -55,4 +55,10 @@ public sealed class WindowsAxonSession
     {
         get; init;
     }
+
+    /// <summary>Thinking mode is on, so each request sends a reasoning_effort value.</summary>
+    public bool Thinking
+    {
+        get; init;
+    }
 }

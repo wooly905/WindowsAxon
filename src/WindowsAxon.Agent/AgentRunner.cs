@@ -15,6 +15,8 @@ public sealed class AgentRunner(WindowsAxonSession session, IApprovalPrompter ap
     private const string ContinueAfterEmptyResponse =
         "Your last response was empty. Continue the current request using the available tools if needed, "
         + "then give a non-empty answer. Do not repeat actions that already succeeded.";
+    public const string ThinkingNotSupportedError =
+        "This model does not support thinking mode. Turn off Thinking in Settings > LLM, then try again.";
     private const string EmptyResponseError =
         "The model returned an empty response twice. The request could not be completed. Try again or select a different model in Settings.";
 
@@ -108,9 +110,26 @@ public sealed class AgentRunner(WindowsAxonSession session, IApprovalPrompter ap
             session.Ledger.Reset();
             // An OperationCanceledException without the caller's token is a model-side timeout.
             var reason = ex.Message.Length > MaxReasonChars ? ex.Message[..MaxReasonChars] : ex.Message;
-            return new RunResult(RunStatus.Failed,
-                                 $"The model service is busy or not available. {reason}",
-                                 session.Selection.StepCount);
+            var summary = session.Thinking && IsThinkingRejected(ex)
+                ? ThinkingNotSupportedError
+                : "The model service is busy or not available.";
+            return new RunResult(RunStatus.Failed, $"{summary} {reason}", session.Selection.StepCount);
         }
+    }
+
+    // A model without reasoning support rejects reasoning_effort with HTTP 400, and the error names reasoning or thinking.
+    private static bool IsThinkingRejected(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is System.ClientModel.ClientResultException { Status: 400 }
+                && (e.Message.Contains("reasoning", StringComparison.OrdinalIgnoreCase)
+                    || e.Message.Contains("thinking", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
