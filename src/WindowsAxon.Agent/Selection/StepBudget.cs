@@ -3,8 +3,8 @@ namespace WindowsAxon.Agent.Selection;
 /// <summary>The step counter and limit of the current request, shared by the main agent and its sub-agents.</summary>
 public sealed class StepBudget
 {
-    public const int BaseLimit = 50;
-    public const int AppControlLimit = 50;
+    public const int BaseLimit = 100;
+    public const int AppControlLimit = 100;
     public const int ExtensionSteps = 10;
 
     public int StepCount

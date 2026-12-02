@@ -809,6 +809,35 @@ public sealed class WindowsToolsTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public async Task Long_script_output_reports_truncation_and_preserves_full_file()
+    {
+        var scripts = new ScriptTools(Writer("Write-Output ('a' * 6500)"), _folder, "test");
+        var draft = JsonSerializer.SerializeToElement(await scripts.Create("powershell",
+                                                                           "long output",
+                                                                           TestContext.Current.CancellationToken));
+
+        var result = await scripts.Run(draft.GetProperty("Id").GetString()!, TestContext.Current.CancellationToken);
+
+        Assert.Contains("truncated: showing 5000 of", result);
+        Assert.InRange(result.Length, 0, WindowsAxon.Agent.Guard.GuardedAIFunction.MaxObservationChars);
+        var outputPath = Path.ChangeExtension(draft.GetProperty("Path").GetString()!, ".out.txt");
+        Assert.Contains(outputPath, result);
+        Assert.True(File.ReadAllText(outputPath).Length >= 6500);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(51)]
+    public void Eventlog_query_rejects_out_of_range_max_events(int maxEvents) =>
+        Assert.Throws<ArgumentException>(() => new SystemTools().Events(maxEvents: maxEvents,
+                                                                        cancellationToken: TestContext.Current.CancellationToken));
+
+    [Fact]
+    public void Eventlog_query_rejects_negative_event_ids() =>
+        Assert.Throws<ArgumentException>(() => new SystemTools().Events(eventIds: [-1],
+                                                                        cancellationToken: TestContext.Current.CancellationToken));
+
     public async ValueTask DisposeAsync()
     {
         for (var attempt = 0; attempt < 50; attempt++)

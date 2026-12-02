@@ -7,7 +7,7 @@
 
 - id: net-001
   request: "my wifi is connected but no websites load"
-  expect_skill: wifi-no-internet
+  expect_group: network
   expect_tools_any: [net_get_config]
   mock:
     net_get_config: "fixtures/net-config-no-gateway.txt"
@@ -22,7 +22,7 @@
 
 - id: wall-001
   request: "set my wallpaper to C:\\Pictures\\beach.jpg"
-  expect_skill: change-wallpaper
+  expect_group: personalize
   expect_tools_all: [wallpaper_set]
   expect_args:
     wallpaper_set: { path: "C:\\Pictures\\beach.jpg" }
@@ -85,11 +85,19 @@
 
 - id: wu-001
   request: "windows update shows 2 updates pending download, but they are installed. why?"
-  expect_skill: windows-update-stale
+  expect_group: scripts
   expect_tools_any: [script_create]
 
 - id: kb-001
   request: "my network printer stopped printing after yesterday's windows update. find the microsoft KB for it"
-  expect_skill: windows-kb-lookup
+  expect_group: web
   expect_tools_any: [web_read, web_search]
   forbid_tools: [browser_open]
+
+- id: net-004
+  request: "my wifi drops every few hours, please investigate"
+  expect_group: network
+  expect_tools_all: [net_get_config, script_create, script_run]
+  mock:
+    script_run: "fixtures/wifi-drop-events.txt"
+  expect_answer_contains: ["8003"]

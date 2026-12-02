@@ -17,8 +17,9 @@ public sealed class GuardedAIFunction(ToolEntry entry,
                                       SubAgentTrace? trace = null)
     : DelegatingAIFunction(entry.Function)
 {
-    public const int MaxObservationChars = 1500;
-    public const int MaxErrorChars = 300;
+    public const int MaxObservationChars = 6000;
+    public const int MaxErrorChars = 800;
+    public const int MaxConsecutiveErrors = 5;
     public const string NotEnabledMessage = "This tool is not enabled. Call load_skill or enable_tools first.";
     public const string RepeatMessage = "You already ran this. Use the result or select a different action.";
     public const string ApprovalRequiredMessage = "Blocked: this action requires a fresh approval for these exact arguments.";
@@ -98,7 +99,7 @@ public sealed class GuardedAIFunction(ToolEntry entry,
             throw;
         }
 
-        if (tracker.RecordResult(success) >= 2)
+        if (tracker.RecordResult(success) >= MaxConsecutiveErrors)
         {
             state.MustFinish = true;
         }

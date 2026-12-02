@@ -206,12 +206,14 @@ public sealed class SystemTools
 
     [Tool("eventlog_query",
           "eventlog",
-          "Read up to 50 events, optionally filtered by numeric level, source, or after ISO timestamp. Security log may require administrator rights.")]
+          "Read up to maxEvents (default 20, max 50) newest Windows events, optionally filtered by numeric level (1-5), eventIds, source (provider name), or after/before ISO timestamps. Security log may require administrator rights.")]
     public object Events(string logName = "Application",
                          int? level = null,
                          string? source = null,
                          DateTimeOffset? after = null,
                          DateTimeOffset? before = null,
+                         int[]? eventIds = null,
+                         int maxEvents = 20,
                          CancellationToken cancellationToken = default)
     {
         if (level is < 1 or > 5)
@@ -219,10 +221,38 @@ public sealed class SystemTools
             throw new ArgumentException("level must be 1 through 5.");
         }
 
+        if (maxEvents is < 1 or > 50)
+        {
+            throw new ArgumentException("maxEvents must be 1 through 50.");
+        }
+
+        if (after > before)
+        {
+            throw new ArgumentException("after must precede before.");
+        }
+
         var conditions = new List<string>();
+
         if (level is not null)
         {
             conditions.Add($"Level={level}");
+        }
+
+        if (eventIds is { Length: > 0 })
+        {
+            if (eventIds.Any(id => id < 0))
+            {
+                throw new ArgumentException("eventIds must be non-negative.");
+            }
+
+            var idFilter = string.Join(" or ", eventIds.Distinct().Select(id => $"EventID={id}"));
+            conditions.Add($"({idFilter})");
+        }
+
+        if (!string.IsNullOrWhiteSpace(source)
+            && source.IndexOfAny(['\'', '"', '<', '>', '&']) < 0)
+        {
+            conditions.Add($"Provider[@Name='{source}']");
         }
 
         if (after is not null)
@@ -235,19 +265,15 @@ public sealed class SystemTools
             conditions.Add($"TimeCreated[@SystemTime<='{before.Value.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}']");
         }
 
-        if (after > before)
-        {
-            throw new ArgumentException("after must precede before.");
-        }
-
         string query = conditions.Count == 0 ? "*" : "*[System[" + string.Join(" and ", conditions) + "]]";
         using EventLogReader reader = new(new EventLogQuery(logName, PathType.LogName, query) { ReverseDirection = true });
         List<object> events = new();
 
-        for (var scanned = 0; scanned < 1000 && events.Count < 50; scanned++)
+        for (var scanned = 0; scanned < 1000 && events.Count < maxEvents; scanned++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var entry = reader.ReadEvent();
+
             if (entry is null)
             {
                 break;
@@ -267,6 +293,7 @@ public sealed class SystemTools
                 Message = entry.FormatDescription()
             });
         }
+
         return events;
     }
 

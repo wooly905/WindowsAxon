@@ -133,7 +133,8 @@ public class GuardedAIFunctionTests
     [Fact]
     public async Task Exception_becomes_a_short_error_observation()
     {
-        var h = new Harness(_ => throw new InvalidOperationException("boom " + new string('z', 500)));
+        var payload = "boom " + new string('z', GuardedAIFunction.MaxErrorChars + 200);
+        var h = new Harness(_ => throw new InvalidOperationException(payload));
 
         var result = await h.Call();
 
@@ -142,19 +143,23 @@ public class GuardedAIFunctionTests
         var entry = Assert.Single(h.Audit.Entries, e => e.Kind == "call");
         Assert.False(entry.Success);
         Assert.Equal("failed", entry.Status);
-        Assert.Equal("Error: boom " + new string('z', 500), entry.Result);
+        Assert.Equal("Error: " + payload, entry.Result);
         Assert.Contains("System.InvalidOperationException: boom", entry.Error);
         Assert.Contains(nameof(Exception_becomes_a_short_error_observation), entry.Error);
     }
 
     [Fact]
-    public async Task Two_errors_in_a_row_force_a_final_answer()
+    public async Task Consecutive_errors_at_limit_force_a_final_answer()
     {
         var h = new Harness(_ => throw new InvalidOperationException("boom"));
 
-        await h.Call("a");
-        Assert.False(h.State.MustFinish);
-        await h.Call("b");
+        for (var i = 1; i < GuardedAIFunction.MaxConsecutiveErrors; i++)
+        {
+            await h.Call($"attempt-{i}");
+            Assert.False(h.State.MustFinish);
+        }
+
+        await h.Call("final-attempt");
 
         Assert.True(h.State.MustFinish);
     }
@@ -253,19 +258,20 @@ public class GuardedAIFunctionTests
     [Fact]
     public async Task Long_output_is_cut_and_says_so()
     {
-        var h = new Harness(_ => new string('y', 4000));
+        var total = GuardedAIFunction.MaxObservationChars + 2000;
+        var h = new Harness(_ => new string('y', total));
 
         var result = await h.Call();
 
         Assert.StartsWith(new string('y', GuardedAIFunction.MaxObservationChars), result);
-        Assert.EndsWith("... (cut: showing 1500 of 4000 characters)", result);
-        Assert.Equal(new string('y', 4000), h.Audit.Entries.Last().Result);
+        Assert.EndsWith($"... (cut: showing {GuardedAIFunction.MaxObservationChars} of {total} characters)", result);
+        Assert.Equal(new string('y', total), h.Audit.Entries.Last().Result);
     }
 
     [Fact]
     public async Task Card_number_across_the_error_cut_is_masked()
     {
-        var h = new Harness(_ => throw new InvalidOperationException(new string('e', 290) + " 4111111111111111"));
+        var h = new Harness(_ => throw new InvalidOperationException(new string('e', GuardedAIFunction.MaxErrorChars - 10) + " 4111111111111111"));
 
         var result = await h.Call();
 

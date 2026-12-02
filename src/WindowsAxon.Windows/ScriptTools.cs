@@ -19,6 +19,8 @@ public sealed class ScriptTools(IChatClient model, string dataFolder, string ses
 
     // Approval reads the full code from the file; the model only needs a preview.
     private const int MaxReturnedCode = 2000;
+    private const int MaxReturnedOutput = 5000;
+    private const int MaxErrorExcerpt = 800;
 
     private readonly Dictionary<string, Script> _scripts = [];
 
@@ -211,17 +213,24 @@ new ChatMessage(ChatRole.System,
         catch (Exception error)
         {
             await File.WriteAllTextAsync(outputPath, error.Message, cancellationToken);
-            throw new InvalidOperationException($"Script failed. Output file: {outputPath}\n{error.Message[..Math.Min(error.Message.Length, 250)]}",
+            throw new InvalidOperationException($"Script failed. Output file: {outputPath}\n{error.Message[..Math.Min(error.Message.Length, MaxErrorExcerpt)]}",
                                                 error);
         }
         await File.WriteAllTextAsync(outputPath, output, cancellationToken);
+
         return Completed(outputPath, output);
     }
 
-    private static string Completed(string outputPath, string output) =>
-        $"Exit code 0. Output file: {outputPath}\n{output[..Math.Min(output.Length, 1500)]}"
+    private static string Completed(string outputPath, string output)
+    {
+        var body = output.Length <= MaxReturnedOutput
+            ? output
+            : $"{output[..MaxReturnedOutput]}\n... (truncated: showing {MaxReturnedOutput} of {output.Length} characters; read or filter {outputPath} for the rest)";
+
+        return $"Exit code 0. Output file: {outputPath}\n{body}"
             + "\nOnly script completion was verified. Child processes may continue running; "
             + "an application window was not verified. Verify the window before reporting an application as open.";
+    }
 
     // The elevated host may not give back a usable process handle, so the status file signals completion
     // and the cancel file carries Stop and timeout.
@@ -300,7 +309,7 @@ new ChatMessage(ChatRole.System,
 
         var status = (await File.ReadAllTextAsync(statusPath, CancellationToken.None)).Trim();
         var output = File.Exists(outputPath) ? await File.ReadAllTextAsync(outputPath, CancellationToken.None) : "";
-        var excerpt = output[..Math.Min(output.Length, 250)];
+        var excerpt = output[..Math.Min(output.Length, MaxErrorExcerpt)];
         return status switch
         {
             "0" => Completed(outputPath, output),

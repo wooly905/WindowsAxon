@@ -308,4 +308,23 @@ public class AgentFactoryTests
         Assert.Contains("ask the user before opening the visible browser", orchestrator);
         Assert.Contains("stay hidden", web);
     }
+
+    [Fact]
+    public void Prompts_require_proactive_troubleshooting_and_reversible_remediation()
+    {
+        var system = Prompts.System(mcpAvailable: false, stepMode: StepMode.Native);
+        var orchestrator = Prompts.Orchestrator(mcpAvailable: false, "- scripts: test", StepMode.Native);
+
+        foreach (var prompt in new[] { system, orchestrator })
+        {
+            Assert.Contains("keep digging until you identify the root cause", prompt);
+            Assert.Contains("never reply with a 'next step to check'", prompt);
+            Assert.Contains("directly apply safe, reversible fixes", prompt);
+            Assert.DoesNotContain("approval prompt", prompt);
+        }
+
+        Assert.Contains("call multiple read-only tools in parallel", system);
+        Assert.Contains("keep digging until you identify the root cause",
+                        Prompts.SubAgent(SubAgentCatalog.Find("scripts")!, StepMode.Native));
+    }
 }
