@@ -43,6 +43,15 @@ public sealed class StepBudget
         ExtensionUsed = true;
     }
 
+    /// <summary>Continues the budget of a request saved before the app restarted.</summary>
+    public void Restore(int stepCount, bool extensionUsed, bool mustFinish, bool appControlUsed)
+    {
+        StepCount = stepCount;
+        ExtensionUsed = extensionUsed;
+        MustFinish = mustFinish;
+        AppControlUsed = appControlUsed;
+    }
+
     public void Reset()
     {
         StepCount = 0;

@@ -94,6 +94,23 @@ public sealed class ToolSelectionState(ToolCatalog catalog, int maxActiveTools, 
 
     public void Extend() => Budget.Extend();
 
+    /// <summary>The active groups and skills with their tools, least recently used first.</summary>
+    public IReadOnlyList<KeyValuePair<string, IReadOnlyList<string>>> SaveActive() =>
+        [.. _active.OrderBy(a => a.Value.LastUsed).Select(a => KeyValuePair.Create(a.Key, a.Value.Tools))];
+
+    /// <summary>Continues a request saved before the app restarted: the same active tools and activation history.</summary>
+    public void RestoreActive(IEnumerable<KeyValuePair<string, IReadOnlyList<string>>> active, IEnumerable<string> history)
+    {
+        _active.Clear();
+        foreach (var (key, tools) in active)
+        {
+            _active[key] = (tools, ++_clock);
+        }
+
+        _history.Clear();
+        _history.AddRange(history);
+    }
+
     public void StartRequest()
     {
         _active.Clear();

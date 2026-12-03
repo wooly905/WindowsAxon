@@ -4,6 +4,7 @@ using WindowsAxon.Agent;
 using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Selection;
 using WindowsAxon.App.Updates;
+using WindowsAxon.Mesh.Updates;
 using Microsoft.Extensions.AI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -20,11 +21,18 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
     private ContentDialog? _activeDialog;
     private TaskCompletionSource<ContentDialogResult>? _promptCompletion;
     private static readonly TimeSpan UpdateCheckDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(1);
+    private static readonly TimeSpan AutoUpdateNotice = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan AutoUpdatePostpone = TimeSpan.FromHours(1);
+    private static readonly TimeSpan StaleChatSnapshotAge = TimeSpan.FromDays(1);
     private static readonly HttpClient UpdateHttp = new() { Timeout = TimeSpan.FromMinutes(10) };
     private readonly CancellationTokenSource _closing = new();
     private readonly UpdateState _updateState = new(UpdateState.DefaultPath);
+    private readonly ChatSnapshotFile _chatSnapshot = new(ChatSnapshotFile.DefaultPath);
     private readonly DispatcherTimer _pruneTimer = new() { Interval = TimeSpan.FromMinutes(5) };
     private ReleaseInfo? _availableUpdate;
+    private DateTimeOffset _autoUpdatePostponedUntil;
+    private bool _autoUpdatePostponed;
     private bool _updating;
 
     public ChatViewModel ViewModel
@@ -35,6 +43,13 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
     public MainWindow()
     {
         _service = new DesktopChatService(this, this);
+        var snapshot = TakeChatSnapshot();
+        if (snapshot?.RemoteAgents is { } remoteAgents)
+        {
+            // Before the mesh starts, so the first task from another computer continues its session.
+            _service.RestoreRemoteAgents(remoteAgents);
+        }
+
         string? settingsError = null;
         try
         {
@@ -82,6 +97,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         }
 
         InitializeComponent();
+        RestoreChat(snapshot);
         RefreshOnlinePeers(_service.OnlinePeers);
         RefreshMeshStatus();
         _service.PruneExpiredArtifacts();
@@ -121,31 +137,275 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
 
     private static Version CurrentVersion => typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0);
 
+    /// <summary>True when an update can restart the app: no request, remote request, approval, or dialog is open.</summary>
+    private bool IsIdleForUpdate => !ViewModel.IsBusy
+        && !_service.IsRemoteTaskRunning
+        && _promptCompletion is null
+        && _activeDialog is null;
+
+    /// <summary>Reads the chat that the previous process saved before it installed an update.</summary>
+    private ChatSnapshot? TakeChatSnapshot()
+    {
+        if (Environment.GetCommandLineArgs().Contains(ChatSnapshotFile.RestoreArgument, StringComparer.OrdinalIgnoreCase))
+        {
+            return _chatSnapshot.Take();
+        }
+
+        _chatSnapshot.DeleteIfOlderThan(StaleChatSnapshotAge);
+
+        return null;
+    }
+
+    /// <summary>Shows the chat that the previous process saved before it installed an update.</summary>
+    private void RestoreChat(ChatSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        ViewModel.Restore(snapshot);
+
+        if (snapshot.LocalAgent is { } agent)
+        {
+            _service.RestoreLocalAgent(agent);
+        }
+
+        ViewModel.AddEvent($"Updated to WindowsAxon {UpdateChecker.Normalize(CurrentVersion)}. Your chat was restored.");
+    }
+
     private async Task CheckForUpdatesAsync(CancellationToken cancellationToken)
     {
         try
         {
             await Task.Delay(UpdateCheckDelay, cancellationToken);
-            if (Environment.ProcessPath is { } executable)
-            {
-                UpdateInstaller.CleanupOld(executable);
-            }
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
-            var latest = await new UpdateChecker(UpdateHttp).GetLatestAsync(timeout.Token);
-            if (latest is null || !UpdateChecker.ShouldPrompt(CurrentVersion, latest, _updateState.LoadSkippedVersion()))
+            while (true)
             {
-                return;
-            }
+                if (Environment.ProcessPath is { } executable)
+                {
+                    UpdateInstaller.CleanupOld(executable);
+                }
 
-            _availableUpdate = latest;
-            UpdateBar.Message = $"WindowsAxon {latest.Version} is available (you have {UpdateChecker.Normalize(CurrentVersion)}).";
-            UpdateBar.IsOpen = true;
+                if (!_updating)
+                {
+                    await CheckForUpdateOnceAsync(cancellationToken);
+                }
+
+                await Task.Delay(UpdateCheckInterval, cancellationToken);
+            }
         }
         catch (OperationCanceledException)
         {
         }
+    }
+
+    private async Task CheckForUpdateOnceAsync(CancellationToken cancellationToken)
+    {
+        ReleaseInfo? latest;
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            try
+            {
+                latest = await new UpdateChecker(UpdateHttp).GetLatestAsync(timeout.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+
+        if (latest is null || !UpdateChecker.ShouldPrompt(CurrentVersion, latest, _updateState.LoadSkippedVersion()))
+        {
+            return;
+        }
+
+        if (CanAutoUpdate && DateTimeOffset.Now >= _autoUpdatePostponedUntil)
+        {
+            _availableUpdate = latest;
+            _ = AutoUpdateAsync(latest);
+
+            return;
+        }
+
+        // The bar already offers this version, possibly with an error. Keep what it shows.
+        if (UpdateBar.IsOpen && _availableUpdate?.Version == latest.Version)
+        {
+            return;
+        }
+
+        _availableUpdate = latest;
+        UpdateBar.Severity = InfoBarSeverity.Informational;
+        UpdateActions.Visibility = Visibility.Visible;
+        UpdateBar.Message = $"WindowsAxon {latest.Version} is available (you have {UpdateChecker.Normalize(CurrentVersion)}).";
+        UpdateBar.IsOpen = true;
+    }
+
+    private bool CanAutoUpdate => _updateState.LoadAutoUpdate()
+        && Environment.ProcessPath is { } executable
+        && UpdateInstaller.IsSingleFile(executable)
+        && UpdateInstaller.IsAppHostFor(executable, "WindowsAxon.App");
+
+    /// <summary>Starts an automatic update when the user turns it on while an update is offered.</summary>
+    private void AutoUpdateChanged()
+    {
+        if (_availableUpdate is { } release && !_updating && UpdateBar.IsOpen && CanAutoUpdate)
+        {
+            _ = AutoUpdateAsync(release);
+        }
+    }
+
+    /// <summary>Downloads the release, waits until the app is idle, shows a notice, then installs and restarts.</summary>
+    private async Task AutoUpdateAsync(ReleaseInfo release)
+    {
+        if (_updating || Environment.ProcessPath is not { } executable)
+        {
+            return;
+        }
+
+        _updating = true;
+        UpdateBar.IsOpen = false;
+        try
+        {
+            var downloaded = await new UpdateInstaller(UpdateHttp).DownloadAsync(release,
+                                                                                 Path.Combine(Path.GetTempPath(),
+                                                                                              "WindowsAxon-update"),
+                                                                                 _closing.Token);
+
+            while (true)
+            {
+                while (!IsIdleForUpdate)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2), _closing.Token);
+                }
+
+                if (!_updateState.LoadAutoUpdate())
+                {
+                    ShowUpdateBar(release);
+
+                    return;
+                }
+
+                if (await ShowAutoUpdateNoticeAsync(release) && await InstallAndRestartAsync(executable, downloaded))
+                {
+                    return;
+                }
+
+                if (_autoUpdatePostponed)
+                {
+                    _autoUpdatePostponedUntil = DateTimeOffset.Now + AutoUpdatePostpone;
+                    ShowUpdateBar(release);
+
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_closing.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            AutoUpdateTip.IsOpen = false;
+            UpdateBar.Severity = InfoBarSeverity.Error;
+            UpdateBar.Message = $"Could not install WindowsAxon {release.Version} automatically. Select Update to try again.";
+            UpdateActions.Visibility = Visibility.Visible;
+            UpdateBar.IsOpen = true;
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    /// <summary>Counts down while the app stays idle. Returns false when a request starts or the user postpones.</summary>
+    private async Task<bool> ShowAutoUpdateNoticeAsync(ReleaseInfo release)
+    {
+        _autoUpdatePostponed = false;
+        AutoUpdateTip.CloseButtonContent = "Postpone";
+        for (var seconds = (int)AutoUpdateNotice.TotalSeconds; seconds > 0; seconds--)
+        {
+            if (_autoUpdatePostponed)
+            {
+                return false;
+            }
+
+            if (!IsIdleForUpdate)
+            {
+                AutoUpdateTip.IsOpen = false;
+
+                return false;
+            }
+
+            AutoUpdateTip.Subtitle = $"WindowsAxon {release.Version} is ready. The app restarts in {seconds} seconds and reopens your current chat.";
+            AutoUpdateTip.IsOpen = true;
+            await Task.Delay(TimeSpan.FromSeconds(1), _closing.Token);
+        }
+
+        if (_autoUpdatePostponed)
+        {
+            return false;
+        }
+
+        AutoUpdateTip.CloseButtonContent = null;
+        AutoUpdateTip.Subtitle = $"Installing WindowsAxon {release.Version}...";
+
+        return IsIdleForUpdate;
+    }
+
+    private void AutoUpdateTip_Closed(TeachingTip sender, TeachingTipClosedEventArgs args)
+    {
+        if (args.Reason != TeachingTipCloseReason.Programmatic)
+        {
+            _autoUpdatePostponed = true;
+        }
+    }
+
+    private void ShowUpdateBar(ReleaseInfo release)
+    {
+        AutoUpdateTip.IsOpen = false;
+        UpdateBar.Severity = InfoBarSeverity.Informational;
+        UpdateBar.Message = $"WindowsAxon {release.Version} is available (you have {UpdateChecker.Normalize(CurrentVersion)}).";
+        UpdateActions.Visibility = Visibility.Visible;
+        UpdateBar.IsOpen = true;
+    }
+
+    /// <summary>
+    /// Saves the open chat, replaces the executable, and starts the new version, which restores the chat.
+    /// Returns false when a request started while the chat was saved.
+    /// </summary>
+    private async Task<bool> InstallAndRestartAsync(string executable, string downloaded)
+    {
+        var agent = await _service.SaveLocalAgentAsync(_closing.Token);
+        var remoteAgents = await _service.SaveRemoteAgentsAsync(_closing.Token);
+
+        if (!IsIdleForUpdate)
+        {
+            AutoUpdateTip.IsOpen = false;
+
+            return false;
+        }
+
+        // Runs synchronously on the UI thread after the idle check, so no request can start before Close().
+        _chatSnapshot.Save(ViewModel.CreateSnapshot(agent, remoteAgents));
+        try
+        {
+            var arguments = Environment.GetCommandLineArgs()
+                .Skip(1)
+                .Where(a => !string.Equals(a, ChatSnapshotFile.RestoreArgument, StringComparison.OrdinalIgnoreCase))
+                .Append(ChatSnapshotFile.RestoreArgument)
+                .ToList();
+            UpdateInstaller.Install(executable, downloaded, path => UpdateInstaller.Launch(path, arguments));
+        }
+        catch
+        {
+            _chatSnapshot.Delete();
+            throw;
+        }
+
+        Close();
+
+        return true;
     }
 
     private async void UpdateNow_Click(object sender, RoutedEventArgs e)
@@ -157,10 +417,13 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
 
         _updating = true;
         UpdateActions.Visibility = Visibility.Collapsed;
+        UpdateBar.Severity = InfoBarSeverity.Informational;
         UpdateBar.Message = $"Downloading WindowsAxon {release.Version}...";
         try
         {
-            if (Environment.ProcessPath is not { } executable || !UpdateInstaller.IsSingleFile(executable))
+            if (Environment.ProcessPath is not { } executable
+                || !UpdateInstaller.IsSingleFile(executable)
+                || !UpdateInstaller.IsAppHostFor(executable, "WindowsAxon.App"))
             {
                 OpenReleasePage(release);
                 UpdateBar.Message = "This copy cannot update itself. The release page was opened so you can download the update.";
@@ -171,22 +434,22 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
                                                                                  Path.Combine(Path.GetTempPath(),
                                                                                               "WindowsAxon-update"),
                                                                                  _closing.Token);
-            if (ViewModel.IsBusy)
+
+            if (!IsIdleForUpdate)
             {
                 UpdateBar.Message = $"WindowsAxon {release.Version} is downloaded and will install when the current request finishes.";
-                while (ViewModel.IsBusy)
+            }
+
+            do
+            {
+                while (!IsIdleForUpdate)
                 {
                     await Task.Delay(500, _closing.Token);
                 }
             }
-
-            // Runs synchronously on the UI thread after the idle check, so no request can start before Close().
-            UpdateInstaller.Install(executable,
-                                    downloaded,
-                                    path => UpdateInstaller.Launch(path, Environment.GetCommandLineArgs().Skip(1)));
-            Close();
+            while (!await InstallAndRestartAsync(executable, downloaded));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_closing.IsCancellationRequested)
         {
         }
         catch (Exception)

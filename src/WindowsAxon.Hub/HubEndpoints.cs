@@ -26,9 +26,10 @@ internal static class HubEndpoints
                 uiApp.UseEndpoints(endpoints =>
                 {
                     endpoints.MapGet("/", () => Results.Content(IndexHtml.Value, "text/html; charset=utf-8"));
-                    endpoints.MapGet("/api/nodes", (MeshHubRouter router) => Results.Ok(new
+                    endpoints.MapGet("/api/nodes", (MeshHubRouter router, HubUpdateService updates) => Results.Ok(new
                     {
                         serverTimeUtc = DateTimeOffset.UtcNow,
+                        autoUpdate = new { status = updates.Status, reason = updates.Reason },
                         count = router.OnlinePeerInfos.Count,
                         nodes = router.OnlinePeerInfos.Select(p => new
                         {
@@ -42,10 +43,11 @@ internal static class HubEndpoints
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 
-        app.MapGet("/health", (MeshHubRouter router) => Results.Ok(new
+        app.MapGet("/health", (MeshHubRouter router, HubUpdateService updates) => Results.Ok(new
         {
             status = "ok",
             onlineNodes = router.OnlineNodes,
+            autoUpdate = new { status = updates.Status, reason = updates.Reason },
         }));
 
         app.Map("/ws", async (HttpContext context, MeshHubRouter router) =>

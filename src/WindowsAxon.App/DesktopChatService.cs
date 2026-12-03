@@ -94,6 +94,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     private readonly ArtifactStore _artifactStore = new(Path.Combine(DataFolder, "artifacts"));
     private readonly AsyncLocal<MeshCallContext?> _currentCallContext = new();
     private readonly ConcurrentDictionary<string, RemoteSessionEntry> _remoteSessions = new(StringComparer.OrdinalIgnoreCase);
+    // Saved remote sessions from before an update restart, by session key. Each one is restored on its next task.
+    private readonly ConcurrentDictionary<string, JsonElement> _pendingRemoteAgents = new(StringComparer.OrdinalIgnoreCase);
     private List<string>? _activeLocalTools;
     private string _conversationId = Guid.NewGuid().ToString("N");
 
@@ -200,8 +202,14 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
         }
     }
 
-    private void ClearRemoteSessions()
+    /// <param name="keepRestored">Keeps the remote sessions restored after an update, which wait for their next task.</param>
+    private void ClearRemoteSessions(bool keepRestored = false)
     {
+        if (!keepRestored)
+        {
+            _pendingRemoteAgents.Clear();
+        }
+
         foreach (var (key, entry) in _remoteSessions)
         {
             if (!_remoteSessions.TryRemove(new KeyValuePair<string, RemoteSessionEntry>(key, entry)))
@@ -228,6 +236,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     }
 
     private bool _forceNewRequest;
+    private JsonElement? _pendingLocalAgent;
+    private int _remoteTasksRunning;
 
     // Stdio MCP servers that the user allowed to start, by server, command, and arguments. Kept until the app exits.
     // Remote sessions run on other threads, so local and remote runs can check this set at the same time.
@@ -411,6 +421,22 @@ appTools,
                                                      mcpAgents);
             var session = await new AgentFactory(dependencies).CreateSessionAsync(cancellationToken);
             _runner = new AgentRunner(session, approvals, audit);
+
+            if (_pendingLocalAgent is { } saved)
+            {
+                _pendingLocalAgent = null;
+                try
+                {
+                    await _runner.RestoreAsync(saved, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _runner = new AgentRunner(await new AgentFactory(dependencies).CreateSessionAsync(cancellationToken),
+                                              approvals,
+                                              audit);
+                    Notice?.Invoke("Could not restore the previous conversation. A new conversation has started.");
+                }
+            }
         }
 
         var force = _forceNewRequest;
@@ -529,11 +555,58 @@ appTools,
 
     public void StartNewRequest() => _forceNewRequest = true;
 
+    /// <summary>Saves the local agent session, or returns null when no local request ran in this chat.</summary>
+    public async Task<JsonElement?> SaveLocalAgentAsync(CancellationToken cancellationToken) =>
+        _runner is null ? null : await _runner.SaveAsync(cancellationToken);
+
+    /// <summary>The next local request continues this saved agent session instead of a new one.</summary>
+    public void RestoreLocalAgent(JsonElement saved) => _pendingLocalAgent = saved;
+
+    /// <summary>Saves the remote sessions that other computers keep with this computer, by session key.</summary>
+    public async Task<Dictionary<string, JsonElement>> SaveRemoteAgentsAsync(CancellationToken cancellationToken)
+    {
+        var saved = new Dictionary<string, JsonElement>(_pendingRemoteAgents, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, entry) in _remoteSessions)
+        {
+            if (!entry.Gate.Wait(0))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (!entry.IsDisposed && entry.Runner is { } runner)
+                {
+                    saved[key] = await runner.SaveAsync(cancellationToken);
+                }
+            }
+            finally
+            {
+                entry.Gate.Release();
+            }
+        }
+
+        return saved;
+    }
+
+    /// <summary>The next task in each saved remote session continues it instead of a new one.</summary>
+    public void RestoreRemoteAgents(IReadOnlyDictionary<string, JsonElement> saved)
+    {
+        foreach (var (key, agent) in saved)
+        {
+            _pendingRemoteAgents[key] = agent;
+        }
+    }
+
+    /// <summary>True while this computer runs a request for another computer.</summary>
+    public bool IsRemoteTaskRunning => Volatile.Read(ref _remoteTasksRunning) > 0;
+
     public void NewChat()
     {
         _toolSet?.Dispose();
         _toolSet = null;
         _runner = null;
+        _pendingLocalAgent = null;
         _forceNewRequest = false;
         _conversationId = Guid.NewGuid().ToString("N");
         _model?.Dispose();
@@ -893,7 +966,7 @@ appTools,
 
     public void StopMesh()
     {
-        ClearRemoteSessions();
+        ClearRemoteSessions(keepRestored: true);
 
         var previousJobs = Interlocked.Exchange(ref _meshJobs, null);
         previousJobs?.Dispose();
@@ -1112,12 +1185,26 @@ appTools,
                                              ForceNewRequest: true,
                                              task.ReportProgress,
                                              task.RequestApprovalAsync);
-        return ExecuteOneShotRemoteTaskAsync(adapted, task.CallContext, cancellationToken);
+
+        return TrackRemoteTaskAsync(() => ExecuteOneShotRemoteTaskAsync(adapted, task.CallContext, cancellationToken));
     }
 
     internal Task<RemoteTaskResult> HandleIncomingRemoteTaskAsync(IncomingRemoteTask task,
                                                                   CancellationToken cancellationToken) =>
-        ExecutePersistentRemoteTaskAsync(task, null, cancellationToken);
+        TrackRemoteTaskAsync(() => ExecutePersistentRemoteTaskAsync(task, null, cancellationToken));
+
+    private async Task<RemoteTaskResult> TrackRemoteTaskAsync(Func<Task<RemoteTaskResult>> run)
+    {
+        Interlocked.Increment(ref _remoteTasksRunning);
+        try
+        {
+            return await run();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _remoteTasksRunning);
+        }
+    }
 
     private async Task<RemoteTaskResult> ExecutePersistentRemoteTaskAsync(IncomingRemoteTask task,
                                                                           MeshCallContext? callContext,
@@ -1144,6 +1231,19 @@ appTools,
                                                                                       $"remote-{task.ConversationId}",
                                                                                       cancellationToken);
                         entry.Initialize(model, toolSet, runner);
+                        if (_pendingRemoteAgents.TryGetValue(key, out var saved))
+                        {
+                            try
+                            {
+                                await runner.RestoreAsync(saved, cancellationToken);
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                // RestoreAsync changes nothing when it fails, so the task continues in a new session.
+                            }
+
+                            _pendingRemoteAgents.TryRemove(key, out _);
+                        }
                     }
                     catch
                     {

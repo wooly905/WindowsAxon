@@ -1,13 +1,15 @@
 using System.Text.Json;
 
-namespace WindowsAxon.App.Updates;
+namespace WindowsAxon.Mesh.Updates;
 
 /// <summary>Reads the latest published GitHub release and decides whether to offer it.</summary>
-public sealed class UpdateChecker(HttpClient http)
+public sealed class UpdateChecker(HttpClient http, string exeName = UpdateChecker.AppExeName)
 {
-    public static readonly Uri LatestReleaseUri = new("https://api.github.com/repos/wooly905/WindowsAxon/releases/latest");
+    public const string AppExeName = "WindowsAxon.App.win-x64.exe";
 
-    private const string ExeName = "WindowsAxon.App.win-x64.exe";
+    public const string HubExeName = "WindowsAxon.Hub.win-x64.exe";
+
+    public static readonly Uri LatestReleaseUri = new("https://api.github.com/repos/wooly905/WindowsAxon/releases/latest");
 
     /// <summary>Returns the latest release, or null when it cannot be read or has no usable assets.</summary>
     public async Task<ReleaseInfo?> GetLatestAsync(CancellationToken cancellationToken)
@@ -23,7 +25,7 @@ public sealed class UpdateChecker(HttpClient http)
                 return null;
             }
 
-            return Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            return Parse(await response.Content.ReadAsStringAsync(cancellationToken), exeName);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -31,7 +33,7 @@ public sealed class UpdateChecker(HttpClient http)
         }
     }
 
-    public static ReleaseInfo? Parse(string json)
+    public static ReleaseInfo? Parse(string json, string exeName = AppExeName)
     {
         try
         {
@@ -60,7 +62,7 @@ public sealed class UpdateChecker(HttpClient http)
 
             foreach (var (name, exeUrl) in urls)
             {
-                if (string.Equals(name, ExeName, StringComparison.OrdinalIgnoreCase)
+                if (string.Equals(name, exeName, StringComparison.OrdinalIgnoreCase)
                     && urls.TryGetValue($"{name}.sha256", out var shaUrl))
                 {
                     return new ReleaseInfo(version, pageUrl, name, exeUrl, shaUrl);

@@ -24,6 +24,13 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
             .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
             .Select(n => new PeerInfo(n.NodeId, n.Name, n.Capabilities, n.ConnectedUtc))];
 
+    // Messages being routed. A final reply removes its route before it is sent, so the route maps alone are not enough.
+    private int _messagesInFlight;
+
+    /// <summary>True when no message, task, RPC, or binary stream is being relayed.</summary>
+    public bool IsIdle => Volatile.Read(ref _messagesInFlight) == 0
+        && _tasks.IsEmpty && _rpcs.IsEmpty && _streams.IsEmpty;
+
     /// <summary>Every node that registered at least once, online or not.</summary>
     public IReadOnlyList<string> KnownNodes => _knownNodes.Names;
 
@@ -89,7 +96,15 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
                     break;
                 }
 
-                await RouteMessageAsync(node, envelope, cancellationToken);
+                Interlocked.Increment(ref _messagesInFlight);
+                try
+                {
+                    await RouteMessageAsync(node, envelope, cancellationToken);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _messagesInFlight);
+                }
             }
         }
         catch (OperationCanceledException)

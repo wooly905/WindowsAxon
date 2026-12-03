@@ -1,7 +1,14 @@
+using Microsoft.Extensions.Hosting.WindowsServices;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
 
-var builder = WebApplication.CreateBuilder(args);
+// A Windows service starts in System32, so read appsettings.json from the executable folder.
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null,
+});
+builder.Services.AddWindowsService(options => options.ServiceName = "WindowsAxon.Hub");
 if (string.IsNullOrWhiteSpace(builder.Configuration[WebHostDefaults.ServerUrlsKey]))
 {
     builder.WebHost.UseUrls("http://0.0.0.0:5250", "http://0.0.0.0:80");
@@ -21,6 +28,8 @@ builder.Services.AddSingleton(sp =>
     return new KnownNodeList(knownNodesPath, message => logger.LogWarning("{Message}", message));
 });
 builder.Services.AddSingleton<MeshHubRouter>();
+builder.Services.AddSingleton<HubUpdateService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<HubUpdateService>());
 
 var app = builder.Build();
 var configuredToken = app.Configuration["Hub:Token"];
@@ -39,4 +48,9 @@ int? uiPort = uiPortSection.Exists() ? uiPortSection.Get<int?>() : 80;
 HubEndpoints.Map(app, configuredToken, () => uiPort);
 
 app.Run();
+
+if (HubUpdateService.RestartRequested)
+{
+    HubUpdateService.Restart(args);
+}
 

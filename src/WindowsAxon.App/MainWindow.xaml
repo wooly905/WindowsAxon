@@ -153,5 +153,10 @@
                 </Grid>
             </StackPanel>
         </Grid>
+        <TeachingTip x:Name="AutoUpdateTip" Grid.ColumnSpan="2" Title="Updating WindowsAxon" PreferredPlacement="Center" IsLightDismissEnabled="False" CloseButtonContent="Postpone" Closed="AutoUpdateTip_Closed">
+            <TeachingTip.IconSource>
+                <SymbolIconSource Symbol="Download" />
+            </TeachingTip.IconSource>
+        </TeachingTip>
     </Grid>
 </Window>

@@ -16,9 +16,10 @@ public sealed class WindowsAxonSession
         get; init;
     }
 
+    /// <summary>The conversation history. <see cref="AgentRunner.RestoreAsync"/> replaces it with a saved one.</summary>
     public required AgentSession Session
     {
-        get; init;
+        get; set;
     }
 
     public required ToolSelectionState Selection

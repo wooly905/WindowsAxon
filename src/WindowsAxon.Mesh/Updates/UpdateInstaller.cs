@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 
-namespace WindowsAxon.App.Updates;
+namespace WindowsAxon.Mesh.Updates;
 
 /// <summary>Downloads a verified release executable and swaps it in place of the running one.</summary>
 public sealed class UpdateInstaller(HttpClient http)
@@ -67,7 +67,16 @@ public sealed class UpdateInstaller(HttpClient http)
     /// replaced by the single-file release.
     /// </summary>
     public static bool IsSingleFile(string executablePath) =>
-        !File.Exists(Path.Combine(Path.GetDirectoryName(executablePath)!, "WindowsAxon.App.dll"));
+        !File.Exists(Path.ChangeExtension(executablePath, ".dll"));
+
+    /// <summary>
+    /// True when the executable is the apphost of the named assembly. False for dotnet.exe,
+    /// which runs "dotnet &lt;assembly&gt;.dll" and is shared by every .NET app on the computer.
+    /// </summary>
+    public static bool IsAppHostFor(string executablePath, string assemblyName) =>
+        string.Equals(FileVersionInfo.GetVersionInfo(executablePath).OriginalFilename,
+                      $"{assemblyName}.dll",
+                      StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Windows can rename a running executable but not overwrite it, so the current file moves aside to

@@ -334,10 +334,20 @@ public sealed partial class MainWindow
         };
         approval.SelectedIndex = (int)currentLevel;
 
+        var currentAutoUpdate = _updateState.LoadAutoUpdate();
+        var autoUpdate = new ToggleSwitch { Header = "Automatic updates", IsOn = currentAutoUpdate };
+        var autoUpdateNote = new TextBlock
+        {
+            Text = "When on, WindowsAxon installs a new version while no request or tool is running. The app restarts and reopens your current chat.",
+            TextWrapping = TextWrapping.Wrap,
+        };
+
         var content = new StackPanel { Spacing = 12 };
         content.Children.Add(SectionHeading("Tools"));
         content.Children.Add(approval);
         content.Children.Add(approvalNote);
+        content.Children.Add(autoUpdate);
+        content.Children.Add(autoUpdateNote);
 
         var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         var saveButton = new Button
@@ -359,6 +369,13 @@ public sealed partial class MainWindow
                     _service.SaveApprovalLevel(selectedLevel);
                     currentLevel = selectedLevel;
                     ViewModel.SettingsChanged();
+                }
+
+                if (autoUpdate.IsOn != currentAutoUpdate)
+                {
+                    _updateState.SaveAutoUpdate(autoUpdate.IsOn);
+                    currentAutoUpdate = autoUpdate.IsOn;
+                    AutoUpdateChanged();
                 }
 
                 SetFeedback(feedback, "Tool settings saved.", isError: false);

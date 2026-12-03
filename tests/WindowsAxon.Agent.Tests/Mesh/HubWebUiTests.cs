@@ -30,6 +30,7 @@ public sealed class HubWebUiTests
             options.Listen(IPAddress.Loopback, 0);
         });
         builder.Services.AddSingleton<MeshHubRouter>();
+        builder.Services.AddSingleton<HubUpdateService>();
 
         await using var app = builder.Build();
         HubEndpoints.Map(app, hubToken, () => uiPort);
@@ -74,6 +75,9 @@ public sealed class HubWebUiTests
             // Initially no online nodes.
             var emptyPayload = await http.GetFromJsonAsync<JsonElement>(new Uri(uiUri, "/api/nodes"), ct);
             Assert.Equal(0, emptyPayload.GetProperty("count").GetInt32());
+            // The test host is not the single-file Hub, so automatic updates are off.
+            Assert.Equal(HubUpdateService.StatusOff,
+                         emptyPayload.GetProperty("autoUpdate").GetProperty("status").GetString());
             Assert.Empty(emptyPayload.GetProperty("nodes").EnumerateArray());
 
             // Connect a node on the hub port using Bearer token auth.

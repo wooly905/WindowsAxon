@@ -69,6 +69,13 @@ The same listener serves `/health`.
 Set `WINDOWSAXON_HUB_TOKEN` on the Hub and enter the same token in the App to require WebSocket authentication.
 The separate node dashboard and `/api/nodes` use port `80` by default and have no authentication.
 
+The Hub runs in a console or as a Windows service.
+To run it as a service, create the service with `sc.exe create WindowsAxon.Hub binPath= "<path>\WindowsAxon.Hub.win-x64.exe" start= auto`.
+The Hub checks for a new release every hour and installs it when no message is being relayed.
+In a console, the Hub starts the new version as a new process.
+As a service, a helper process starts the same service again after the old process exits.
+Set `Hub:AutoUpdate` to `false` to turn automatic updates off.
+
 ## Build and release
 
 Install the Windows .NET SDK selected by [global.json](global.json).

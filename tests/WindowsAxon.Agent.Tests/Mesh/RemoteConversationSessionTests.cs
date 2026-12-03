@@ -99,6 +99,56 @@ public sealed class RemoteConversationSessionTests
         }
     }
 
+    [Fact]
+    public async Task SavedRemoteSessionContinuesInANewService()
+    {
+        using var first = CreateService(out var firstDir);
+        using var second = CreateService(out var secondDir);
+        try
+        {
+            var model = new ScriptedChatClient()
+                .Reply(Final("I could not find duck.pdf. Where is it?", "ask_user"))
+                .Reply(Final("Removed D:\\temp\\duck.pdf."));
+            first.RemoteModelFactory = _ => Task.FromResult<IChatClient>(model);
+            second.RemoteModelFactory = _ => Task.FromResult<IChatClient>(model);
+
+            await first.HandleIncomingRemoteTaskAsync(
+                new IncomingRemoteTask("task-1",
+                                       "Computer A",
+                                       "remove duck.pdf",
+                                       "conv-1",
+                                       ForceNewRequest: false,
+                                       _ => { },
+                                       (_, _) => Task.FromResult(RemoteApprovalAnswer.Deny)),
+                Ct);
+            second.RestoreRemoteAgents(await first.SaveRemoteAgentsAsync(Ct));
+            // MainWindow restores before it starts the mesh, and StartMesh() stops the previous mesh first.
+            second.StartMesh();
+
+            var turn2 = await second.HandleIncomingRemoteTaskAsync(
+                new IncomingRemoteTask("task-2",
+                                       "Computer A",
+                                       "it is d:\\temp folder",
+                                       "conv-1",
+                                       ForceNewRequest: false,
+                                       _ => { },
+                                       (_, _) => Task.FromResult(RemoteApprovalAnswer.Deny)),
+                Ct);
+
+            Assert.Equal(RemoteRunStatus.Answered, turn2.Status);
+            var secondTurnText = string.Join("\n", model.Calls[1].Messages.Select(m => m.Text));
+            Assert.Contains("remove duck.pdf", secondTurnText);
+            Assert.Contains("it is d:\\temp folder", secondTurnText);
+        }
+        finally
+        {
+            foreach (var dir in new[] { firstDir, secondDir }.Where(Directory.Exists))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(ApprovalLevel.All, RemoteApprovalAnswer.Allow, 0)]
     [InlineData(ApprovalLevel.Local, RemoteApprovalAnswer.Deny, 1)]

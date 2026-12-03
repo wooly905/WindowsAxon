@@ -1,7 +1,9 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using WindowsAxon.App;
 using WindowsAxon.App.Updates;
+using WindowsAxon.Mesh.Updates;
 
 namespace WindowsAxon.Agent.Tests.Updates;
 
@@ -62,6 +64,7 @@ public sealed class UpdateTests : IDisposable
 
         Assert.NotNull(release);
         Assert.Equal("WindowsAxon.App.win-x64.exe", release.ExeName);
+        Assert.Equal("WindowsAxon.Hub.win-x64.exe", UpdateChecker.Parse(json, UpdateChecker.HubExeName)!.ExeName);
         Assert.Equal("https://example.com/WindowsAxon.App.win-x64.exe.sha256", release.Sha256Url.AbsoluteUri);
     }
 
@@ -143,6 +146,77 @@ public sealed class UpdateTests : IDisposable
         File.WriteAllText(path, "{not json");
 
         Assert.Null(new UpdateState(path).LoadSkippedVersion());
+    }
+
+    [Fact]
+    public void UpdateState_auto_update_is_on_by_default_and_keeps_the_skipped_version()
+    {
+        var path = Path.Combine(_folder, "update.json");
+        var state = new UpdateState(path);
+        Assert.True(state.LoadAutoUpdate());
+
+        state.SaveSkippedVersion(new Version(0, 1, 7));
+        state.SaveAutoUpdate(false);
+
+        var reloaded = new UpdateState(path);
+        Assert.False(reloaded.LoadAutoUpdate());
+        Assert.Equal("0.1.7", reloaded.LoadSkippedVersion());
+        reloaded.SaveSkippedVersion(new Version(0, 1, 8));
+        Assert.False(reloaded.LoadAutoUpdate());
+    }
+
+    [Fact]
+    public void UpdateState_reads_an_old_file_without_auto_update_as_on()
+    {
+        Directory.CreateDirectory(_folder);
+        var path = Path.Combine(_folder, "update.json");
+        File.WriteAllText(path, """{"SkippedVersion":"0.1.7"}""");
+
+        Assert.True(new UpdateState(path).LoadAutoUpdate());
+    }
+
+    [Fact]
+    public void ChatSnapshotFile_round_trips_once_and_then_is_gone()
+    {
+        var file = new ChatSnapshotFile(Path.Combine(_folder, "restore-chat.json"));
+        var time = new DateTimeOffset(2026, 12, 1, 9, 30, 0, TimeSpan.Zero);
+        var agent = System.Text.Json.JsonDocument.Parse("""{"session":{"x":1}}""").RootElement;
+        file.Save(new ChatSnapshot("PC-2",
+                                   "draft",
+                                   true,
+                                   [
+                                       new ChatSnapshotConversation(null, "local-id", 0, time, [new ChatSnapshotMessage("You", "hi", MessageKind.Message, time)]),
+                                       new ChatSnapshotConversation("PC-2", "peer-id", 2, null, [new ChatSnapshotMessage("", "Today", MessageKind.Divider, null)]),
+                                   ],
+                                   agent,
+                                   new Dictionary<string, System.Text.Json.JsonElement> { ["PC-3\0conv"] = agent }));
+
+        var restored = file.Take();
+
+        Assert.NotNull(restored);
+        Assert.Equal("PC-2", restored.ActivePeer);
+        Assert.Equal("draft", restored.Input);
+        Assert.True(restored.LocalAwaitingReply);
+        Assert.Equal(new ChatSnapshotMessage("You", "hi", MessageKind.Message, time), restored.Conversations[0].Messages.Single());
+        Assert.Equal(MessageKind.Divider, restored.Conversations[1].Messages.Single().Kind);
+        Assert.Equal(1, restored.LocalAgent!.Value.GetProperty("session").GetProperty("x").GetInt32());
+        Assert.Equal(1, restored.RemoteAgents!["PC-3\0conv"].GetProperty("session").GetProperty("x").GetInt32());
+        Assert.Null(file.Take());
+    }
+
+    [Fact]
+    public void ChatSnapshotFile_deletes_only_a_stale_file()
+    {
+        var path = Path.Combine(_folder, "restore-chat.json");
+        var file = new ChatSnapshotFile(path);
+        file.Save(new ChatSnapshot(null, "", false, [], null));
+
+        file.DeleteIfOlderThan(TimeSpan.FromDays(1));
+        Assert.True(File.Exists(path));
+
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+        file.DeleteIfOlderThan(TimeSpan.FromDays(1));
+        Assert.False(File.Exists(path));
     }
 
     [Fact]
@@ -230,6 +304,54 @@ public sealed class UpdateTests : IDisposable
         File.WriteAllText(downloaded, "new");
         return (current, downloaded);
     }
+
+    [Fact]
+    public void IsSingleFile_is_false_beside_the_hub_dll()
+    {
+        Directory.CreateDirectory(_folder);
+        var exe = Path.Combine(_folder, "WindowsAxon.Hub.exe");
+
+        Assert.True(UpdateInstaller.IsSingleFile(exe));
+        File.WriteAllText(Path.Combine(_folder, "WindowsAxon.Hub.dll"), "");
+        Assert.False(UpdateInstaller.IsSingleFile(exe));
+    }
+
+    [Fact]
+    public void Hub_turns_auto_update_off_under_a_service_wrapper_only()
+    {
+        const bool exe = true;
+        (string, string)? wrapper = ("nssm.exe", "WindowsAxonHub");
+
+        Assert.Equal(WindowsAxon.Hub.HubUpdateService.StatusDisabledByWrapper,
+                     WindowsAxon.Hub.HubUpdateService.Decide(true, exe, false, () => wrapper).Status);
+        Assert.Contains("nssm.exe", WindowsAxon.Hub.HubUpdateService.Decide(true, exe, false, () => wrapper).Reason);
+        Assert.Equal(WindowsAxon.Hub.HubUpdateService.StatusOn,
+                     WindowsAxon.Hub.HubUpdateService.Decide(true, exe, true, () => wrapper).Status);
+        Assert.Equal(WindowsAxon.Hub.HubUpdateService.StatusOn,
+                     WindowsAxon.Hub.HubUpdateService.Decide(true, exe, false, () => null).Status);
+        Assert.Equal(WindowsAxon.Hub.HubUpdateService.StatusOff,
+                     WindowsAxon.Hub.HubUpdateService.Decide(false, exe, false, () => wrapper).Status);
+        Assert.Equal(WindowsAxon.Hub.HubUpdateService.StatusOff,
+                     WindowsAxon.Hub.HubUpdateService.Decide(true, false, false, () => null).Status);
+    }
+
+    [Fact]
+    public void IsAppHostFor_rejects_the_shared_dotnet_host()
+    {
+        // The test host is testhost.exe, the apphost of testhost.dll.
+        var testHost = Environment.ProcessPath!;
+
+        Assert.Equal(Path.GetFileNameWithoutExtension(testHost) == "testhost",
+                     UpdateInstaller.IsAppHostFor(testHost, "testhost"));
+        Assert.False(UpdateInstaller.IsAppHostFor(testHost, "WindowsAxon.Hub"));
+    }
+
+    [Theory]
+    [InlineData("\"WindowsAxon.Hub.exe\",\"1234\",\"WindowsAxonHub\"\r\n", "WindowsAxonHub")]
+    [InlineData("\"WindowsAxon.Hub.exe\",\"1234\",\"N/A\"", null)]
+    [InlineData("INFO: No tasks are running which match the specified criteria.", null)]
+    public void Hub_reads_its_service_name_from_tasklist(string output, string? expected) =>
+        Assert.Equal(expected, WindowsAxon.Hub.HubUpdateService.ParseServiceName(output));
 
     [Fact]
     public void IsSingleFile_is_false_beside_the_app_dll()

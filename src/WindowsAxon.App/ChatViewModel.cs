@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WindowsAxon.Agent;
+using WindowsAxon.App.Updates;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -361,6 +362,50 @@ public partial class ChatViewModel : ObservableObject
         Input = "";
         Status = "";
         Add(local, "WindowsAxon", "Model settings updated. A new conversation has started.");
+    }
+
+    /// <summary>Captures every conversation so a restarted app can show the same chat.</summary>
+    /// <param name="localAgent">The saved local agent session, or null when no local request ran.</param>
+    /// <param name="remoteAgents">The saved remote sessions that other computers keep with this computer.</param>
+    public ChatSnapshot CreateSnapshot(System.Text.Json.JsonElement? localAgent,
+                                       IReadOnlyDictionary<string, System.Text.Json.JsonElement> remoteAgents) =>
+        new(Active.Peer,
+            Input,
+            localAwaitingReply,
+            [.. peers.Values.Prepend(local).Select(c => new ChatSnapshotConversation(c.Peer,
+                                                                                      c.ConversationId,
+                                                                                      c.Unread,
+                                                                                      c.LastMessageTime,
+                                                                                      [.. c.Messages.Select(m => new ChatSnapshotMessage(m.Speaker,
+                                                                                                                                         m.Text,
+                                                                                                                                         m.Kind,
+                                                                                                                                         m.Time))]))],
+            localAgent,
+            remoteAgents);
+
+    /// <summary>Shows a chat saved by <see cref="CreateSnapshot"/>. The service restores the local agent session.</summary>
+    public void Restore(ChatSnapshot snapshot)
+    {
+        foreach (var saved in snapshot.Conversations)
+        {
+            var conversation = saved.Peer is null ? local : For(saved.Peer);
+            conversation.Messages.Clear();
+
+            foreach (var message in saved.Messages)
+            {
+                conversation.Messages.Add(new(message.Speaker, message.Text, message.Kind, message.Time));
+            }
+
+            conversation.LastMessageTime = saved.LastMessageTime;
+            conversation.ConversationId = saved.ConversationId;
+            conversation.Unread = saved.Unread;
+        }
+
+        SetLocalAwaitingReply(snapshot.LocalAwaitingReply);
+        SelectConversation(snapshot.ActivePeer);
+        Input = snapshot.Input;
+        PruneExpired();
+        UnreadChanged?.Invoke();
     }
 
     public void PruneExpired()

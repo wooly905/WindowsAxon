@@ -373,6 +373,55 @@ public class AgentRunnerTests
     }
 
     [Fact]
+    public async Task Restored_conversation_continues_an_ask_user_reply_with_its_history()
+    {
+        var model = new ScriptedChatClient()
+            .Reply(ToolStep("enable_tools", """{"group":"network"}"""))
+            .Reply(Final("Which host?", "ask_user"))
+            .Reply(ToolStep("net_ping", """{"host":"8.8.8.8"}"""))
+            .Reply(Final("8.8.8.8 answers."));
+        var (runner, _, _, _) = await Create(model);
+        await runner.RunAsync("ping something", cancellationToken: Ct);
+
+        var saved = await runner.SaveAsync(Ct);
+        var (restored, restoredSession, _, _) = await Create(model);
+        await restored.RestoreAsync(saved, Ct);
+        Assert.Contains("group:network", restoredSession.Selection.ActiveKeys);
+        var result = await restored.RunAsync("8.8.8.8", cancellationToken: Ct);
+
+        Assert.Equal(RunStatus.Answered, result.Status);
+        Assert.Equal("8.8.8.8 answers.", result.Text);
+        Assert.Contains(model.Calls[2].Messages, m => m.Text == "ping something");
+        Assert.Contains(model.Calls[2].Messages, m => m.Text == "8.8.8.8");
+        Assert.Equal(4, result.Steps);
+    }
+
+    [Fact]
+    public async Task Restored_conversation_after_a_stopped_approval_stays_usable()
+    {
+        using var cts = new CancellationTokenSource();
+        var model = new ScriptedChatClient()
+            .Reply(ToolStep("enable_tools", """{"group":"personalize"}"""))
+            .Reply(ToolStep("wallpaper_set", """{"path":"C:\\b.jpg"}"""))
+            .ReplyWith((_, _) =>
+            {
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            })
+            .Reply(Final("Hello."));
+        var (runner, _, _, prompter) = await Create(model);
+        prompter.AskAsync(default!, default!, Ct).ReturnsForAnyArgs(ApprovalAnswer.Allow);
+        await runner.RunAsync("set wallpaper", cancellationToken: cts.Token);
+
+        var saved = await runner.SaveAsync(Ct);
+        var (restored, _, _, _) = await Create(model);
+        await restored.RestoreAsync(saved, Ct);
+        var next = await restored.RunAsync("say hello", cancellationToken: Ct);
+
+        Assert.Equal(new RunResult(RunStatus.Answered, "Hello.", 1), next);
+    }
+
+    [Fact]
     public async Task Repeated_identical_calls_end_with_a_forced_final_answer()
     {
         var ping = ToolStep("net_ping", """{"host":"1.1.1.1"}""");

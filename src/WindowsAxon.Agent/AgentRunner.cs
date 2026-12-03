@@ -1,3 +1,4 @@
+using System.Text.Json;
 using WindowsAxon.Agent.Audit;
 using WindowsAxon.Agent.Steps;
 using Microsoft.Agents.AI;
@@ -25,6 +26,57 @@ public sealed class AgentRunner(WindowsAxonSession session, IApprovalPrompter ap
     private List<ToolApprovalRequestContent>? _unanswered;
 
     public bool AwaitingReply => session.Selection.AwaitingReply;
+
+    private sealed record SavedState(JsonElement Session,
+                                     bool AwaitingReply,
+                                     string? CurrentRequest,
+                                     List<AIContent>? Unanswered,
+                                     SavedSelection? Selection = null);
+
+    // The step budget and active tools of the current request. An ask_user reply continues them.
+    private sealed record SavedSelection(int StepCount,
+                                         bool ExtensionUsed,
+                                         bool MustFinish,
+                                         bool AppControlUsed,
+                                         List<KeyValuePair<string, IReadOnlyList<string>>> Active,
+                                         List<string> History);
+
+    /// <summary>Saves the conversation so a new process can continue it with <see cref="RestoreAsync"/>.</summary>
+    public async Task<JsonElement> SaveAsync(CancellationToken cancellationToken = default)
+    {
+        var state = new SavedState(await session.Agent.SerializeSessionAsync(session.Session,
+                                                                             cancellationToken: cancellationToken),
+                                   session.Selection.AwaitingReply,
+                                   session.Ledger.CurrentRequest,
+                                   _unanswered?.Cast<AIContent>().ToList(),
+                                   new SavedSelection(session.Selection.Budget.StepCount,
+                                                      session.Selection.Budget.ExtensionUsed,
+                                                      session.Selection.Budget.MustFinish,
+                                                      session.Selection.Budget.AppControlUsed,
+                                                      [.. session.Selection.SaveActive()],
+                                                      [.. session.Selection.ActivationHistory]));
+
+        return JsonSerializer.SerializeToElement(state, AIJsonUtilities.DefaultOptions);
+    }
+
+    /// <summary>Continues a conversation saved by <see cref="SaveAsync"/>. Call it before the first run.</summary>
+    public async Task RestoreAsync(JsonElement saved, CancellationToken cancellationToken = default)
+    {
+        var state = saved.Deserialize<SavedState>(AIJsonUtilities.DefaultOptions)
+            ?? throw new JsonException("The saved conversation is empty.");
+        session.Session = await session.Agent.DeserializeSessionAsync(state.Session, cancellationToken: cancellationToken);
+        session.Selection.AwaitingReply = state.AwaitingReply;
+        session.Ledger.CurrentRequest = state.CurrentRequest;
+        _unanswered = state.Unanswered?.OfType<ToolApprovalRequestContent>().ToList();
+        if (state.Selection is { } selection)
+        {
+            session.Selection.Budget.Restore(selection.StepCount,
+                                             selection.ExtensionUsed,
+                                             selection.MustFinish,
+                                             selection.AppControlUsed);
+            session.Selection.RestoreActive(selection.Active, selection.History);
+        }
+    }
 
     public async Task<RunResult> RunAsync(string text,
                                           bool forceNewRequest = false,

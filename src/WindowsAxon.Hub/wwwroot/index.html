@@ -100,6 +100,15 @@
       color: var(--err-text);
       font-size: 0.9rem;
     }
+    .warning {
+      display: none;
+      margin-bottom: 16px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      background: #fff4ce;
+      color: #5c4400;
+      font-size: 0.9rem;
+    }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -171,6 +180,7 @@
     </header>
 
     <div id="error-banner" class="error" role="alert"></div>
+    <div id="update-banner" class="warning" role="status"></div>
 
     <div class="card">
       <table>
@@ -198,6 +208,7 @@
     const countBadge = document.getElementById("count-badge");
     const lastUpdated = document.getElementById("last-updated");
     const errorBanner = document.getElementById("error-banner");
+    const updateBanner = document.getElementById("update-banner");
     const refreshBtn = document.getElementById("refresh-btn");
     const autoRefresh = document.getElementById("auto-refresh");
 
@@ -257,12 +268,22 @@
       }
     }
 
+    function renderAutoUpdate(autoUpdate) {
+      if (autoUpdate?.status === "disabledByWrapper") {
+        updateBanner.textContent = `Automatic updates are off. ${autoUpdate.reason ?? ""}`;
+        updateBanner.style.display = "block";
+      } else {
+        updateBanner.style.display = "none";
+      }
+    }
+
     async function loadNodes() {
       try {
         const res = await fetch("/api/nodes", { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         errorBanner.style.display = "none";
+        renderAutoUpdate(data.autoUpdate);
         renderNodes(Array.isArray(data.nodes) ? data.nodes : []);
         lastUpdated.textContent = `Last updated: ${new Date().toLocaleTimeString()}`;
       } catch (err) {
