@@ -106,7 +106,7 @@ public sealed class EvalRunner(Func<IChatClient> modelFactory,
         var approver = new AutoApprover();
         var runner = new AgentRunner(session, approver, audit);
 
-        var stopwatch = Stopwatch.StartNew();
+        var started = Stopwatch.GetTimestamp();
         var result = await runner.RunAsync(c.Request, cancellationToken: cancellationToken);
         var replies = new Queue<string>(c.Replies);
         while (result.Status == RunStatus.AskedUser && replies.Count > 0)
@@ -114,7 +114,7 @@ public sealed class EvalRunner(Func<IChatClient> modelFactory,
             result = await runner.RunAsync(replies.Dequeue(), cancellationToken: cancellationToken);
         }
 
-        stopwatch.Stop();
+        var elapsed = Stopwatch.GetElapsedTime(started);
 
         var names = calls.Select(call => call.Name).ToList();
         var failures = new List<string>();
@@ -172,7 +172,7 @@ public sealed class EvalRunner(Func<IChatClient> modelFactory,
                               session.Steps.InvalidSteps,
                               approver.Count,
                               audit.UnapprovedCalls,
-                              stopwatch.Elapsed.TotalSeconds,
+                              elapsed.TotalSeconds,
                               failures,
                               result.Text,
                               meter.MaxTokens,

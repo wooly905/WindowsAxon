@@ -193,9 +193,9 @@ internal sealed class WindowsAppTools : IApprovalRule
         }
 
         using var process = Process.GetProcessById(checked((int)processId));
-        var wait = Stopwatch.StartNew();
+        var startTimestamp = Stopwatch.GetTimestamp();
 
-        while (wait.Elapsed < TimeSpan.FromSeconds(10))
+        while (Stopwatch.GetElapsedTime(startTimestamp) < TimeSpan.FromSeconds(10))
         {
             cancellationToken.ThrowIfCancellationRequested();
             process.Refresh();

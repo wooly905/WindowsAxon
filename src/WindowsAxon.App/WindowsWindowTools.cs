@@ -75,7 +75,7 @@ internal sealed class WindowsWindowTools : IApprovalRule
 
         UiSafety.CheckProcess(window.ProcessName);
         _requestClose(window);
-        Stopwatch wait = Stopwatch.StartNew();
+        long startTimestamp = Stopwatch.GetTimestamp();
 
         while (true)
         {
@@ -87,7 +87,7 @@ internal sealed class WindowsWindowTools : IApprovalRule
                 return $"Closed window: {window.Title} ({window.ProcessName}). The window's closure was verified.";
             }
 
-            if (wait.Elapsed >= _closeTimeout)
+            if (Stopwatch.GetElapsedTime(startTimestamp) >= _closeTimeout)
             {
                 break;
             }

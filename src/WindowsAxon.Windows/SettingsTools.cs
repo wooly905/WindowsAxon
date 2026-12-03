@@ -123,8 +123,8 @@ public sealed class SettingsTools(UndoJournal journal, string session) : IUndoRe
             return false;
         }
 
-        var timer = Stopwatch.StartNew();
-        while (timer.Elapsed < TimeSpan.FromSeconds(10))
+        var startTimestamp = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(startTimestamp) < TimeSpan.FromSeconds(10))
         {
             process.Refresh();
             if (process.HasExited)

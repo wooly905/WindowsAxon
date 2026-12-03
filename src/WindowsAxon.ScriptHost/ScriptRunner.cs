@@ -66,10 +66,10 @@ internal static class ScriptRunner
         var error = Capture(process.StandardError);
         process.StandardInput.Write(input);
         process.StandardInput.Close();
-        var timer = Stopwatch.StartNew();
+        var startTimestamp = Stopwatch.GetTimestamp();
         while (!process.WaitForExit(250))
         {
-            if (File.Exists(request.Cancel) || timer.Elapsed >= timeout)
+            if (File.Exists(request.Cancel) || Stopwatch.GetElapsedTime(startTimestamp) >= timeout)
             {
                 job.Terminate();
                 process.WaitForExit();

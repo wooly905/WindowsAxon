@@ -65,11 +65,11 @@ public sealed class BrowserTools(string dataFolder) : IApprovalRule, ICancelable
                                                                     CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(profile);
-        Stopwatch timer = Stopwatch.StartNew();
+        long startTimestamp = Stopwatch.GetTimestamp();
         bool launched = false;
         Exception? lastError = null;
 
-        while (timer.Elapsed < TimeSpan.FromSeconds(15))
+        while (Stopwatch.GetElapsedTime(startTimestamp) < TimeSpan.FromSeconds(15))
         {
             string? endpoint = ReadBrowserEndpoint(profile);
 

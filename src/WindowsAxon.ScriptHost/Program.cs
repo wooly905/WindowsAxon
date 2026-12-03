@@ -6,7 +6,7 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        var started = Stopwatch.StartNew();
+        var started = Stopwatch.GetTimestamp();
         HostRequest request;
         try
         {
@@ -40,7 +40,7 @@ internal static class Program
                                                 interpreter,
                                                 info => Process.Start(info)
                                                     ?? throw new InvalidOperationException($"Could not start {interpreter}."),
-                                                ScriptRunner.Timeout - started.Elapsed);
+                                                ScriptRunner.Timeout - Stopwatch.GetElapsedTime(started));
         }
         catch (Exception error)
         {
