@@ -112,6 +112,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     private AgentRunner? _runner;
     private WindowsToolSet? _toolSet;
     private IMeshNode? _meshNode;
+    private KnownNodeList? _p2pKnownPeers;
     private MeshJobService? _meshJobs;
     private ArtifactService? _meshArtifacts;
     private FileTransferService? _meshFiles;
@@ -149,6 +150,20 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     public IReadOnlyList<string> OnlinePeers => _meshNode?.OnlinePeers ?? [];
 
     public IReadOnlyList<PeerInfo> OnlinePeerInfos => _meshNode?.PeerInfos ?? [];
+
+    /// <summary>Every computer that joined the mesh at least once: the hub's list, or the local list in Peer-to-Peer mode.</summary>
+    public IReadOnlyList<string> KnownPeers => _meshNode is MeshClient client
+        ? client.KnownPeers
+        : Settings.Chat.Mesh.EffectiveMode == MeshMode.PeerToPeer ? P2pKnownPeers.Names : [];
+
+    internal bool IsKnownPeerOnline(string peerName) =>
+        _meshNode is PeerMeshNode p2p && p2p.IsPeerOnline(peerName);
+
+    private KnownNodeList P2pKnownPeers =>
+        LazyInitializer.EnsureInitialized(ref _p2pKnownPeers,
+                                          () => new KnownNodeList(Path.Combine(Path.GetDirectoryName(_settingsPath)!,
+                                                                               "known-peers.json"),
+                                                                  message => Notice?.Invoke(message)));
 
     public MeshConnectionState MeshState => _meshNode?.State ?? MeshConnectionState.Disconnected;
 
@@ -816,7 +831,8 @@ appTools,
             node = new PeerMeshNode(mesh.EffectiveNodeName,
                                     pairKey,
                                     HandleIncomingRemoteTaskAsync,
-                                    capabilities: capabilities);
+                                    capabilities: capabilities,
+                                    knownPeers: P2pKnownPeers);
         }
 
         var jobs = new MeshJobService(node);
@@ -849,8 +865,24 @@ appTools,
             FileReceiveFailed?.Invoke(failure);
         };
 
-        node.PeersChanged += peers => PeersChanged?.Invoke(peers);
-        node.ConnectionStateChanged += (state, message) => MeshStateChanged?.Invoke(state, message);
+        node.PeersChanged += peers =>
+        {
+            if (!ReferenceEquals(_meshNode, node))
+            {
+                return;
+            }
+
+            PeersChanged?.Invoke(peers);
+        };
+        node.ConnectionStateChanged += (state, message) =>
+        {
+            if (!ReferenceEquals(_meshNode, node))
+            {
+                return;
+            }
+
+            MeshStateChanged?.Invoke(state, message);
+        };
         _meshJobs = jobs;
         _meshArtifacts = artifacts;
         _meshFiles = files;
@@ -936,11 +968,22 @@ appTools,
             Chat = Settings.Chat with { Mesh = updatedMesh }
         };
         var secrets = new WindowsSecretStore();
+        var pairKeyChanged = previousPairKeyRef is not null
+            && previousPairKeyRef != pairKeyRef
+            && (pairKeyRef is null
+                || !string.Equals(ReadManagedMeshCredential(secrets, previousPairKeyRef), pairKey, StringComparison.Ordinal));
         WriteSettings(updated, secrets, newCredentials);
         Settings = updated;
 
         DeleteReplacedMeshCredential(secrets, previousTokenRef, tokenRef);
         DeleteReplacedMeshCredential(secrets, previousPairKeyRef, pairKeyRef);
+
+        if (pairKeyChanged)
+        {
+            // Stop the old node first, so a late beacon from the old pair key cannot add a peer back.
+            StopMesh();
+            P2pKnownPeers.Clear();
+        }
 
         if (previous.IsEnabled != updatedMesh.IsEnabled)
         {
@@ -949,6 +992,12 @@ appTools,
 
         StartMesh();
     }
+
+    private static string? ReadManagedMeshCredential(WindowsSecretStore secrets, string? credentialRef) =>
+        !string.IsNullOrEmpty(credentialRef)
+        && credentialRef.StartsWith(MeshSettings.CredentialPrefix, StringComparison.Ordinal)
+            ? secrets.Read(credentialRef[MeshSettings.CredentialPrefix.Length..])
+            : null;
 
     private static void DeleteReplacedMeshCredential(WindowsSecretStore secrets, string? previousRef, string? currentRef)
     {

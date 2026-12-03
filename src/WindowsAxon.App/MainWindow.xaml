@@ -64,10 +64,10 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
                     <Grid Padding="4,0">
-                        <TextBlock Text="Online computers" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Computers" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                         <TextBlock x:Name="MeshStatusBadge" HorizontalAlignment="Right" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                     </Grid>
-                    <ListView x:Name="OnlinePeersList" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OnlinePeersList_ItemClick" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.Name="Online computers" />
+                    <ListView x:Name="OnlinePeersList" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OnlinePeersList_ItemClick" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.Name="Computers" />
                 </Grid>
             </Border>
             <Button Grid.Row="2" Click="Settings_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Settings">

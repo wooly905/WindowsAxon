@@ -281,6 +281,169 @@ public sealed class MeshInfrastructureTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => MeshTools.ResolvePeerName("GhostPC", peers, "Computer A"));
     }
 
+    [Fact]
+    public async Task HubKeepsJoinedNodesInJsonFileAfterDisconnectReconnectAndRestart()
+    {
+        var path = Path.Combine(_tempDir, "hub", "known-nodes.json");
+        await using (var hub = await TestHubServer.StartAsync(new KnownNodeList(path)))
+        {
+            await using var clientB = new MeshClient(hub.WebSocketUri,
+                                                     "Computer B",
+                                                     null,
+                                                     (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
+            clientB.Start();
+            await WaitUntilAsync(() => clientB.State == MeshConnectionState.Connected);
+
+            var clientA = new MeshClient(hub.WebSocketUri,
+                                         "Computer A",
+                                         null,
+                                         (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
+            clientA.Start();
+            await WaitUntilAsync(() => clientB.OnlinePeers.Contains("Computer A"));
+            await clientA.DisposeAsync();
+            await WaitUntilAsync(() => !clientB.OnlinePeers.Contains("Computer A"));
+
+            Assert.Equal(["Computer A", "Computer B"], clientB.KnownPeers);
+            Assert.Equal(["Computer A", "Computer B"], new KnownNodeList(path).Names);
+
+            // Reconnecting restores Computer A to OnlinePeers without duplicating KnownPeers.
+            await using var clientAReconnect = new MeshClient(hub.WebSocketUri,
+                                                              "Computer A",
+                                                              null,
+                                                              (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
+            clientAReconnect.Start();
+            await WaitUntilAsync(() => clientB.OnlinePeers.Contains("Computer A"));
+            Assert.Equal(["Computer A", "Computer B"], clientB.KnownPeers);
+        }
+
+        // After Hub restarts, a new client still receives previously joined offline nodes.
+        await using var restartedHub = await TestHubServer.StartAsync(new KnownNodeList(path));
+        await using var clientC = new MeshClient(restartedHub.WebSocketUri,
+                                                 "Computer C",
+                                                 null,
+                                                 (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
+        clientC.Start();
+        await WaitUntilAsync(() => clientC.State == MeshConnectionState.Connected);
+
+        Assert.Equal(["Computer C"], clientC.OnlinePeers);
+        Assert.Equal(["Computer A", "Computer B", "Computer C"], clientC.KnownPeers);
+    }
+
+    [Fact]
+    public async Task PeerToPeerKeepsJoinedPeersInJsonFileAfterDisconnectAndRestart()
+    {
+        var port = NextTestPort();
+        var options = new PeerMeshOptions
+        {
+            DiscoveryPort = port,
+            BeaconInterval = TimeSpan.FromMilliseconds(200),
+            PeerTimeout = TimeSpan.FromSeconds(4),
+            LoopbackOnly = true,
+        };
+        var pathA = Path.Combine(_tempDir, "p2p-a", "known-peers.json");
+        var pathB = Path.Combine(_tempDir, "p2p-b", "known-peers.json");
+
+        await using (var nodeA = new PeerMeshNode("Computer A",
+                                                  "known-p2p-key",
+                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)),
+                                                  options,
+                                                  knownPeers: new KnownNodeList(pathA)))
+        {
+            var nodeB = new PeerMeshNode("Computer B",
+                                         "known-p2p-key",
+                                         (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)),
+                                         options,
+                                         knownPeers: new KnownNodeList(pathB));
+            nodeA.Start();
+            nodeB.Start();
+
+            await WaitUntilAsync(() => nodeA.OnlinePeers.Contains("Computer B") && nodeB.OnlinePeers.Contains("Computer A"));
+            await nodeB.DisposeAsync();
+            await WaitUntilAsync(() => !nodeA.OnlinePeers.Contains("Computer B"));
+
+            Assert.Equal(["Computer B"], nodeA.KnownPeers);
+            Assert.Equal(["Computer B"], new KnownNodeList(pathA).Names);
+            Assert.Equal(["Computer A"], new KnownNodeList(pathB).Names);
+
+            // Rejoining restores Computer B to OnlinePeers without duplicating KnownPeers.
+            await using var nodeBReconnect = new PeerMeshNode("Computer B",
+                                                              "known-p2p-key",
+                                                              (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)),
+                                                              options,
+                                                              knownPeers: new KnownNodeList(pathB));
+            nodeBReconnect.Start();
+            await WaitUntilAsync(() => nodeA.OnlinePeers.Contains("Computer B"));
+            Assert.Equal(["Computer B"], nodeA.KnownPeers);
+        }
+
+        // Restarting Computer A alone reloads Computer B from known-peers.json.
+        await using var nodeARestart = new PeerMeshNode("Computer A",
+                                                        "known-p2p-key",
+                                                        (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)),
+                                                        options,
+                                                        knownPeers: new KnownNodeList(pathA));
+        nodeARestart.Start();
+        Assert.Equal(["Computer B"], nodeARestart.KnownPeers);
+        Assert.DoesNotContain("Computer B", nodeARestart.OnlinePeers);
+    }
+
+    [Fact]
+    public void KnownNodeListIgnoresDuplicatesClearsAndHandlesCorruptOrLockedFiles()
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        var errors = new List<string>();
+        var list = new KnownNodeList(path, errors.Add);
+
+        Assert.True(list.Add(["Computer B", "Computer A"]));
+        Assert.False(list.Add(["computer a", " "]));
+        Assert.Equal(["Computer A", "Computer B"], new KnownNodeList(path).Names);
+
+        // A transient file lock on load must not overwrite existing saved nodes, and a later add merges and saves.
+        KnownNodeList lockedList;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            lockedList = new KnownNodeList(path, errors.Add, TimeSpan.Zero);
+            Assert.NotEmpty(errors);
+            Assert.True(lockedList.Add(["Computer C"]));
+            Assert.Equal(["Computer C"], lockedList.Names);
+        }
+
+        // File was untouched while locked; next add merges previously saved nodes with Computer C.
+        Assert.Equal(["Computer A", "Computer B"], new KnownNodeList(path).Names);
+        Assert.False(lockedList.Add(["Computer C"]));
+        Assert.Equal(["Computer A", "Computer B", "Computer C"], lockedList.Names);
+        Assert.Equal(["Computer A", "Computer B", "Computer C"], new KnownNodeList(path).Names);
+
+        // Retry save after transient lock during Add.
+        var retryList = new KnownNodeList(path, retryInterval: TimeSpan.Zero);
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(retryList.Add(["Computer D"]));
+            Assert.Equal(["Computer A", "Computer B", "Computer C", "Computer D"], retryList.Names);
+        }
+
+        Assert.False(retryList.Add(["Computer D"]));
+        Assert.Equal(["Computer A", "Computer B", "Computer C", "Computer D"], new KnownNodeList(path).Names);
+
+        retryList.Clear();
+        Assert.Empty(retryList.Names);
+        Assert.Empty(new KnownNodeList(path).Names);
+
+        // With the default interval, a call that adds no name does not retry a failed save at once.
+        var throttledErrors = new List<string>();
+        var throttledList = new KnownNodeList(path, throttledErrors.Add);
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(throttledList.Add(["Computer E"]));
+            var count = throttledErrors.Count;
+            Assert.False(throttledList.Add(["Computer E"]));
+            Assert.Equal(count, throttledErrors.Count);
+        }
+
+        File.WriteAllText(path, "not json");
+        Assert.Empty(new KnownNodeList(path, errors.Add).Names);
+    }
+
     private static int NextTestPort()
     {
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
@@ -313,11 +476,17 @@ public sealed class MeshInfrastructureTests : IDisposable
     {
         public Uri WebSocketUri { get; } = webSocketUri;
 
-        public static async Task<TestHubServer> StartAsync()
+        public static async Task<TestHubServer> StartAsync(KnownNodeList? knownNodes = null)
         {
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+
+            if (knownNodes is not null)
+            {
+                builder.Services.AddSingleton(knownNodes);
+            }
+
             builder.Services.AddSingleton<MeshHubRouter>();
             var app = builder.Build();
             app.UseWebSockets();

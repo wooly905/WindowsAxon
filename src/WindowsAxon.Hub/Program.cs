@@ -1,4 +1,5 @@
 using WindowsAxon.Hub;
+using WindowsAxon.Mesh;
 
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrWhiteSpace(builder.Configuration[WebHostDefaults.ServerUrlsKey]))
@@ -6,6 +7,19 @@ if (string.IsNullOrWhiteSpace(builder.Configuration[WebHostDefaults.ServerUrlsKe
     builder.WebHost.UseUrls("http://0.0.0.0:5250", "http://0.0.0.0:80");
 }
 
+var knownNodesPath = builder.Configuration["Hub:KnownNodesPath"];
+
+if (string.IsNullOrWhiteSpace(knownNodesPath))
+{
+    knownNodesPath = Path.Combine(AppContext.BaseDirectory, "known-nodes.json");
+}
+
+builder.Services.AddSingleton(sp =>
+{
+    var logger = sp.GetRequiredService<ILogger<KnownNodeList>>();
+
+    return new KnownNodeList(knownNodesPath, message => logger.LogWarning("{Message}", message));
+});
 builder.Services.AddSingleton<MeshHubRouter>();
 
 var app = builder.Build();

@@ -62,12 +62,16 @@ public sealed record RegisterPayload(string NodeName,
                                      string? NodeId = null,
                                      PeerCapabilities? Capabilities = null);
 
+/// <param name="KnownNodes">Every node that joined the hub at least once, online or not.</param>
 public sealed record RegisteredPayload(string NodeName,
                                        IReadOnlyList<string> Peers,
-                                       IReadOnlyList<PeerInfo>? PeerInfos = null);
+                                       IReadOnlyList<PeerInfo>? PeerInfos = null,
+                                       IReadOnlyList<string>? KnownNodes = null);
 
+/// <param name="KnownNodes">Every node that joined the hub at least once, online or not.</param>
 public sealed record PeersUpdatedPayload(IReadOnlyList<string> Peers,
-                                         IReadOnlyList<PeerInfo>? PeerInfos = null);
+                                         IReadOnlyList<PeerInfo>? PeerInfos = null,
+                                         IReadOnlyList<string>? KnownNodes = null);
 
 public sealed record TaskDispatchPayload(string TaskId,
                                          string CallerNode,

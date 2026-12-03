@@ -5,8 +5,9 @@ using WindowsAxon.Mesh;
 namespace WindowsAxon.Hub;
 
 /// <summary>Routes registration, peer presence, legacy tasks, generic RPCs, binary streams, and broadcasts.</summary>
-public sealed class MeshHubRouter
+public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
 {
+    private readonly KnownNodeList _knownNodes = knownNodes ?? new KnownNodeList();
     private readonly ConcurrentDictionary<string, ConnectedNode> _nodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ActiveTask> _tasks = new();
     private readonly ConcurrentDictionary<string, ActiveRoute> _rpcs = new();
@@ -22,6 +23,9 @@ public sealed class MeshHubRouter
         [.. _nodes.Values
             .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
             .Select(n => new PeerInfo(n.NodeId, n.Name, n.Capabilities, n.ConnectedUtc))];
+
+    /// <summary>Every node that registered at least once, online or not.</summary>
+    public IReadOnlyList<string> KnownNodes => _knownNodes.Names;
 
     public async Task HandleConnectionAsync(WebSocket socket, CancellationToken cancellationToken)
     {
@@ -54,8 +58,9 @@ public sealed class MeshHubRouter
                 if (added)
                 {
                     registeredName = nodeName;
+                    _knownNodes.Add([nodeName]);
                     await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.Registered,
-                                                                new RegisteredPayload(nodeName, OnlineNodes, OnlinePeerInfos)),
+                                                                new RegisteredPayload(nodeName, OnlineNodes, OnlinePeerInfos, KnownNodes)),
                                             cancellationToken);
                 }
             }
@@ -511,7 +516,7 @@ public sealed class MeshHubRouter
         try
         {
             var envelope = MeshEnvelope.Create(MeshMessageTypes.PeersUpdated,
-                                               new PeersUpdatedPayload(OnlineNodes, OnlinePeerInfos));
+                                               new PeersUpdatedPayload(OnlineNodes, OnlinePeerInfos, KnownNodes));
             var recipients = _nodes.Values
                 .Where(n => excludeNode is null || !string.Equals(n.Name, excludeNode, StringComparison.OrdinalIgnoreCase))
                 .ToList();

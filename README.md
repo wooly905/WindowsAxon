@@ -57,6 +57,10 @@ The agent binds each one-time approval to the specific call and its arguments.
 
 In **Network**, select a mode and set a name for each computer.
 Select an online computer to address a request with `@<name>`.
+The left pane also lists every computer that joined before.
+A computer that is not online shows in a faded color with a `(disconnected)` suffix.
+In Central Server mode, the Hub keeps this list in `known-nodes.json` next to the Hub executable. Set `Hub:KnownNodesPath` to change the path.
+In Peer-to-Peer mode, each App keeps this list in `known-peers.json` next to its `settings.json`.
 The target computer runs the agent session and sends required approvals back to the caller.
 
 For Central Server mode, start the Hub executable and set **Hub URL** in each App.

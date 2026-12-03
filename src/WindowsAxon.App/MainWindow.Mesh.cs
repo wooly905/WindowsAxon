@@ -22,19 +22,29 @@ public sealed partial class MainWindow
 
         var self = _service.EffectiveMeshNodeName;
         var online = peers.Where(p => !IsSelf(p)).ToList();
-        var offline = ViewModel.PeersWithConversation
-            .Where(p => !IsSelf(p) && !online.Contains(p, StringComparer.OrdinalIgnoreCase))
+        var offline = _service.KnownPeers
+            .Concat(ViewModel.PeersWithConversation)
+            .Where(p => !IsSelf(p)
+                && !online.Contains(p, StringComparer.OrdinalIgnoreCase)
+                && !_service.IsKnownPeerOnline(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         // The row for this computer opens the local chat.
         AddPeerRow(self, $"{self} (this computer)", isOnline: true);
+
         foreach (var peer in online)
         {
             AddPeerRow(peer, peer, isOnline: true);
         }
 
-        if (online.Count == 0)
+        foreach (var peer in offline)
+        {
+            AddPeerRow(peer, $"{peer} (disconnected)", isOnline: false);
+        }
+
+        if (online.Count == 0 && offline.Count == 0)
         {
             OnlinePeersList.Items.Add(new ListViewItem
             {
@@ -47,11 +57,6 @@ public sealed partial class MainWindow
                 MinHeight = 24,
                 Padding = new Thickness(6, 2, 6, 2),
             });
-        }
-
-        foreach (var peer in offline)
-        {
-            AddPeerRow(peer, $"{peer} (offline)", isOnline: false);
         }
 
         var active = ViewModel.ActivePeer ?? self;
@@ -73,7 +78,7 @@ public sealed partial class MainWindow
             Orientation = Orientation.Horizontal,
             Spacing = 8,
             Padding = new Thickness(0, 2, 0, 2),
-            Opacity = isOnline ? 1 : 0.6,
+            Opacity = isOnline ? 1 : 0.5,
         };
         row.Children.Add(new FontIcon { Glyph = "", FontSize = 12 });
         row.Children.Add(new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis });

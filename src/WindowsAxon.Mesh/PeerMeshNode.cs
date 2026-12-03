@@ -34,6 +34,8 @@ public sealed class PeerMeshNode : IMeshNode
     private readonly PairKeyCrypto _crypto;
     private readonly Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> _incomingHandler;
     private readonly PeerMeshOptions _options;
+    private readonly KnownNodeList _knownPeers;
+    private volatile bool _disposing;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ConcurrentDictionary<string, DiscoveredPeer> _discovered = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Func<IncomingRpc, CancellationToken, Task<RpcResult>>> _rpcHandlers = new(StringComparer.OrdinalIgnoreCase);
@@ -65,7 +67,8 @@ public sealed class PeerMeshNode : IMeshNode
                         Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> incomingHandler,
                         PeerMeshOptions? options = null,
                         PeerCapabilities? capabilities = null,
-                        string? nodeId = null)
+                        string? nodeId = null,
+                        KnownNodeList? knownPeers = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(nodeName);
         ArgumentException.ThrowIfNullOrWhiteSpace(pairKey);
@@ -78,6 +81,7 @@ public sealed class PeerMeshNode : IMeshNode
         _crypto = new PairKeyCrypto(pairKey);
         _incomingHandler = incomingHandler;
         _options = options ?? new PeerMeshOptions();
+        _knownPeers = knownPeers ?? new KnownNodeList();
     }
 
     public string NodeId => _instanceId;
@@ -93,6 +97,27 @@ public sealed class PeerMeshNode : IMeshNode
     public IReadOnlyList<string> OnlinePeers => _peers;
 
     public IReadOnlyList<PeerInfo> PeerInfos => _peerInfos;
+
+    /// <summary>Every remote peer discovered at least once, online or not.</summary>
+    public IReadOnlyList<string> KnownPeers => _knownPeers.Names;
+
+    /// <summary>Returns true when a node with the given raw or display name is currently online in this P2P mesh.</summary>
+    public bool IsPeerOnline(string nodeName)
+    {
+        if (string.IsNullOrWhiteSpace(nodeName))
+        {
+            return false;
+        }
+
+        if (string.Equals(_rawNodeName, nodeName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(_effectiveNodeName, nodeName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return _peersByDisplayName.ContainsKey(nodeName)
+            || _discovered.Values.Any(p => string.Equals(p.RawNodeName, nodeName, StringComparison.OrdinalIgnoreCase));
+    }
 
     internal int ListeningPort => _tcpPort;
 
@@ -1270,6 +1295,12 @@ public sealed class PeerMeshNode : IMeshNode
 
         if (changed)
         {
+            // A node that is shutting down must not add peers to a list the next node may reuse.
+            if (!_disposing)
+            {
+                _knownPeers.Add([trimmedName]);
+            }
+
             RebuildPeerSnapshot();
         }
 
@@ -1498,6 +1529,7 @@ public sealed class PeerMeshNode : IMeshNode
 
     public async ValueTask DisposeAsync()
     {
+        _disposing = true;
         if (_started && _udpSender is not null)
         {
             using var leaveCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));

@@ -55,6 +55,7 @@ public sealed class MeshClient : IMeshNode
     private Task? _loopTask;
     private volatile IReadOnlyList<string> _peers = [];
     private volatile IReadOnlyList<PeerInfo> _peerInfos = [];
+    private volatile IReadOnlyList<string> _knownPeers = [];
     private MeshConnectionState _state = MeshConnectionState.Disconnected;
     private string _statusMessage = "Disconnected";
 
@@ -90,6 +91,9 @@ public sealed class MeshClient : IMeshNode
     public IReadOnlyList<string> OnlinePeers => _peers;
 
     public IReadOnlyList<PeerInfo> PeerInfos => _peerInfos;
+
+    /// <summary>The hub's list of every node that joined at least once. It stays after the connection is lost.</summary>
+    public IReadOnlyList<string> KnownPeers => _knownPeers;
 
     public event Action<IReadOnlyList<string>>? PeersChanged;
 
@@ -342,7 +346,7 @@ public sealed class MeshClient : IMeshNode
                 }
 
                 attempt = 0;
-                UpdatePeers(reg.Peers, reg.PeerInfos);
+                UpdatePeers(reg.Peers, reg.PeerInfos, reg.KnownNodes);
                 UpdateState(MeshConnectionState.Connected, $"Connected as '{reg.NodeName}' ({reg.Peers.Count} online)");
 
                 await ReceiveLoopAsync(channel, cancellationToken);
@@ -396,7 +400,7 @@ public sealed class MeshClient : IMeshNode
                 case MeshMessageTypes.PeersUpdated:
                     if (envelope.DeserializePayload<PeersUpdatedPayload>() is { } peers)
                     {
-                        UpdatePeers(peers.Peers, peers.PeerInfos);
+                        UpdatePeers(peers.Peers, peers.PeerInfos, peers.KnownNodes);
                         UpdateState(MeshConnectionState.Connected, $"Connected as '{_nodeName}' ({peers.Peers.Count} online)");
                     }
                     break;
@@ -852,12 +856,14 @@ public sealed class MeshClient : IMeshNode
         }
     }
 
-    private void UpdatePeers(IReadOnlyList<string> peers, IReadOnlyList<PeerInfo>? peerInfos)
+    private void UpdatePeers(IReadOnlyList<string> peers, IReadOnlyList<PeerInfo>? peerInfos, IReadOnlyList<string>? knownPeers = null)
     {
         _peers = peers;
         _peerInfos = peerInfos is { Count: > 0 }
             ? peerInfos
             : [.. peers.Select(p => new PeerInfo(p, p, PeerCapabilities.Default))];
+        // An older hub sends no known list, so the client keeps every peer it saw online.
+        _knownPeers = knownPeers ?? [.. _knownPeers.Union(peers, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
         PeersChanged?.Invoke(peers);
         PeerInfosChanged?.Invoke(_peerInfos);
     }
