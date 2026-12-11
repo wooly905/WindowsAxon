@@ -51,7 +51,7 @@ internal sealed class MeshTools(Func<IMeshNode?> getNode,
           "files",
           "Send a local file of any size to another online WindowsAxon computer. destinationPath is an absolute folder on the remote computer (created if missing); omit it to save into the remote Downloads\\WindowsAxon folder. Never overwrites: a name collision gets a numbered suffix.",
           RiskLevel.Change,
-          timeoutSeconds: 3600,
+          timeoutSeconds: 86400,
           alwaysInclude: true,
           outbound: true)]
     public async Task<object> SendFileAsync(string targetNode,

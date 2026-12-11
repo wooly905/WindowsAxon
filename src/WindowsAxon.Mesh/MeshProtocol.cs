@@ -39,6 +39,15 @@ public static class MeshMessageTypes
     public const string StreamClose = "stream_close";
     public const string Broadcast = "broadcast";
     public const string Error = "error";
+    public const string LaneAttach = "lane_attach";
+    public const string LaneAttached = "lane_attached";
+}
+
+/// <summary>Optional hub features announced in <see cref="RegisteredPayload.Features"/>.</summary>
+public static class MeshHubFeatures
+{
+    /// <summary>The hub relays binary stream chunks and accepts extra data-lane connections per node.</summary>
+    public const string StreamLanes = "stream-lanes";
 }
 
 public sealed record MeshEnvelope(string Type, JsonElement Payload)
@@ -66,7 +75,11 @@ public sealed record RegisterPayload(string NodeName,
 public sealed record RegisteredPayload(string NodeName,
                                        IReadOnlyList<string> Peers,
                                        IReadOnlyList<PeerInfo>? PeerInfos = null,
-                                       IReadOnlyList<string>? KnownNodes = null);
+                                       IReadOnlyList<string>? KnownNodes = null,
+                                       IReadOnlyList<string>? Features = null);
+
+/// <summary>First message on an extra data-lane connection of an already registered node.</summary>
+public sealed record LaneAttachPayload(string NodeName, string NodeId, int Lane);
 
 /// <param name="KnownNodes">Every node that joined the hub at least once, online or not.</param>
 public sealed record PeersUpdatedPayload(IReadOnlyList<string> Peers,

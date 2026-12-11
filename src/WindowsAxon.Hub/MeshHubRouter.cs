@@ -7,6 +7,8 @@ namespace WindowsAxon.Hub;
 /// <summary>Routes registration, peer presence, legacy tasks, generic RPCs, binary streams, and broadcasts.</summary>
 public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
 {
+    private const int MaxLanesPerNode = 8;
+
     private readonly KnownNodeList _knownNodes = knownNodes ?? new KnownNodeList();
     private readonly ConcurrentDictionary<string, ConnectedNode> _nodes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ActiveTask> _tasks = new();
@@ -41,6 +43,15 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
         try
         {
             var first = await channel.ReceiveAsync(cancellationToken);
+
+            if (first?.Type == MeshMessageTypes.LaneAttach
+                && first.DeserializePayload<LaneAttachPayload>() is { } attach)
+            {
+                await HandleLaneAsync(channel, attach, cancellationToken);
+
+                return;
+            }
+
             if (first is null || first.Type != MeshMessageTypes.Register
                 || first.DeserializePayload<RegisterPayload>() is not { } register
                 || string.IsNullOrWhiteSpace(register.NodeName))
@@ -67,7 +78,11 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
                     registeredName = nodeName;
                     _knownNodes.Add([nodeName]);
                     await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.Registered,
-                                                                new RegisteredPayload(nodeName, OnlineNodes, OnlinePeerInfos, KnownNodes)),
+                                                                new RegisteredPayload(nodeName,
+                                                                                      OnlineNodes,
+                                                                                      OnlinePeerInfos,
+                                                                                      KnownNodes,
+                                                                                      [MeshHubFeatures.StreamLanes])),
                                             cancellationToken);
                 }
             }
@@ -90,8 +105,9 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
 
             while (!cancellationToken.IsCancellationRequested)
             {
-                var envelope = await channel.ReceiveAsync(cancellationToken);
-                if (envelope is null)
+                var frame = await channel.ReceiveFrameAsync(cancellationToken);
+
+                if (frame is null)
                 {
                     break;
                 }
@@ -99,7 +115,14 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
                 Interlocked.Increment(ref _messagesInFlight);
                 try
                 {
-                    await RouteMessageAsync(node, envelope, cancellationToken);
+                    if (frame.Binary is { } binary)
+                    {
+                        await RouteBinaryAsync(node, 0, binary, cancellationToken);
+                    }
+                    else
+                    {
+                        await RouteMessageAsync(node, frame.Envelope!, cancellationToken);
+                    }
                 }
                 finally
                 {
@@ -117,7 +140,14 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
         {
             if (registeredName is not null)
             {
-                _nodes.TryRemove(registeredName, out _);
+                if (_nodes.TryRemove(registeredName, out var removed))
+                {
+                    foreach (var lane in removed.Lanes.Values)
+                    {
+                        await StopLaneAsync(lane);
+                    }
+                }
+
                 await CleanupForDisconnectedNodeAsync(registeredName);
                 await BroadcastPeersAsync(excludeNode: null, CancellationToken.None);
             }
@@ -256,18 +286,7 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
                 break;
 
             case MeshMessageTypes.StreamClose:
-                if (envelope.DeserializePayload<StreamClosePayload>() is { } streamClose
-                    && _streams.TryGetValue(streamClose.StreamId, out var streamForClose)
-                    && TryGetStreamPeer(streamForClose, sender.Name, out var peerForClose))
-                {
-                    var isCaller = string.Equals(streamForClose.CallerNode, sender.Name, StringComparison.OrdinalIgnoreCase);
-                    if (!streamClose.Success || streamForClose.MarkClosed(isCaller))
-                    {
-                        _streams.TryRemove(streamClose.StreamId, out _);
-                    }
-
-                    await TrySendAsync(peerForClose.Channel, envelope, cancellationToken);
-                }
+                await RouteStreamCloseAsync(sender, envelope, cancellationToken);
                 break;
 
             case MeshMessageTypes.Broadcast:
@@ -408,6 +427,131 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
                                                                            $"Peer '{target.Name}' disconnected before accepting the stream.")),
                                cancellationToken);
         }
+    }
+
+    private async Task HandleLaneAsync(WebSocketJsonChannel channel,
+                                       LaneAttachPayload attach,
+                                       CancellationToken cancellationToken)
+    {
+        if (attach.Lane is < 1 or > MaxLanesPerNode
+            || string.IsNullOrWhiteSpace(attach.NodeName)
+            || !_nodes.TryGetValue(attach.NodeName.Trim(), out var node)
+            || !string.Equals(node.NodeId, attach.NodeId, StringComparison.Ordinal))
+        {
+            await TrySendAsync(channel,
+                               MeshEnvelope.Create(MeshMessageTypes.Error,
+                                                   new ErrorPayload("invalid_lane",
+                                                                    "Lane must belong to a registered node.")),
+                               cancellationToken);
+            await channel.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Invalid lane", cancellationToken);
+
+            return;
+        }
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var lane = new LaneConnection(channel, stop);
+
+        if (node.Lanes.TryGetValue(attach.Lane, out var previous))
+        {
+            await StopLaneAsync(previous);
+        }
+
+        node.Lanes[attach.Lane] = lane;
+        try
+        {
+            await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.LaneAttached, MeshEnvelope.EmptyObject),
+                                    stop.Token);
+
+            while (!stop.IsCancellationRequested)
+            {
+                var frame = await channel.ReceiveFrameAsync(stop.Token);
+
+                if (frame is null)
+                {
+                    break;
+                }
+
+                Interlocked.Increment(ref _messagesInFlight);
+                try
+                {
+                    if (frame.Binary is { } binary)
+                    {
+                        await RouteBinaryAsync(node, attach.Lane, binary, stop.Token);
+                    }
+                    else if (frame.Envelope is { Type: MeshMessageTypes.StreamClose } envelope)
+                    {
+                        await RouteStreamCloseAsync(node, envelope, stop.Token);
+                    }
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _messagesInFlight);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The node disconnected, a newer lane replaced this one, or the hub is stopping.
+        }
+        catch (WebSocketException)
+        {
+            // The lane dropped. Streams on it fail when the next forward to it fails.
+        }
+        finally
+        {
+            node.Lanes.TryRemove(KeyValuePair.Create(attach.Lane, lane));
+        }
+    }
+
+    private async Task RouteBinaryAsync(ConnectedNode sender,
+                                        int lane,
+                                        byte[] frame,
+                                        CancellationToken cancellationToken)
+    {
+        if (!StreamChunkFrame.TryReadStreamId(frame, out var streamId)
+            || !_streams.TryGetValue(streamId, out var route)
+            || !TryGetStreamPeer(route, sender.Name, out var peer))
+        {
+            return;
+        }
+
+        // Keep each direction of a stream on one connection so its chunks stay in order.
+        var toTarget = string.Equals(route.CallerNode, sender.Name, StringComparison.OrdinalIgnoreCase);
+        var candidate = peer.Lanes.TryGetValue(lane, out var peerLane) ? peerLane.Channel : peer.Channel;
+        var forward = route.PinForward(toTarget, candidate);
+
+        if (await TrySendBinaryAsync(forward, frame, cancellationToken) || !_streams.TryRemove(streamId, out _))
+        {
+            return;
+        }
+
+        var reason = $"Lost the connection to '{peer.Name}' during stream transfer.";
+        var failure = MeshEnvelope.Create(MeshMessageTypes.StreamClose,
+                                          new StreamClosePayload(streamId, false, MeshEnvelope.EmptyObject, reason));
+        await TrySendAsync(sender.Channel, failure, cancellationToken);
+        await TrySendAsync(peer.Channel, failure, cancellationToken);
+    }
+
+    private async Task RouteStreamCloseAsync(ConnectedNode sender,
+                                             MeshEnvelope envelope,
+                                             CancellationToken cancellationToken)
+    {
+        if (envelope.DeserializePayload<StreamClosePayload>() is not { } streamClose
+            || !_streams.TryGetValue(streamClose.StreamId, out var route)
+            || !TryGetStreamPeer(route, sender.Name, out var peer))
+        {
+            return;
+        }
+
+        var isCaller = string.Equals(route.CallerNode, sender.Name, StringComparison.OrdinalIgnoreCase);
+
+        if (!streamClose.Success || route.MarkClosed(isCaller))
+        {
+            _streams.TryRemove(streamClose.StreamId, out _);
+        }
+
+        // Send the close after the chunks, on the connection that carried them.
+        await TrySendAsync(route.PinnedForward(isCaller) ?? peer.Channel, envelope, cancellationToken);
     }
 
     private async Task HandleBroadcastAsync(ConnectedNode sender, BroadcastPayload broadcast, CancellationToken cancellationToken)
@@ -558,11 +702,45 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
         }
     }
 
+    // The lane can dispose its token source while it ends on its own.
+    private static async Task StopLaneAsync(LaneConnection lane)
+    {
+        try
+        {
+            await lane.Stop.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private static async Task<bool> TrySendBinaryAsync(WebSocketJsonChannel channel,
+                                                       byte[] frame,
+                                                       CancellationToken cancellationToken)
+    {
+        try
+        {
+            await channel.SendBinaryAsync(frame, cancellationToken);
+
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     private sealed record ConnectedNode(string Name,
                                         string NodeId,
                                         PeerCapabilities Capabilities,
                                         DateTimeOffset ConnectedUtc,
-                                        WebSocketJsonChannel Channel);
+                                        WebSocketJsonChannel Channel)
+    {
+        /// <summary>Extra data connections by lane number (1-based).</summary>
+        public ConcurrentDictionary<int, LaneConnection> Lanes { get; } = new();
+    }
+
+    private sealed record LaneConnection(WebSocketJsonChannel Channel, CancellationTokenSource Stop);
 
     private sealed record ActiveTask(string TaskId, string CallerNode, string TargetNode);
 
@@ -572,6 +750,18 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
     {
         private int _callerClosed;
         private int _targetClosed;
+        private WebSocketJsonChannel? _toTarget;
+        private WebSocketJsonChannel? _toCaller;
+
+        /// <summary>Fixes the connection for one direction on first use and returns it.</summary>
+        public WebSocketJsonChannel PinForward(bool toTarget, WebSocketJsonChannel candidate) =>
+            toTarget
+                ? Interlocked.CompareExchange(ref _toTarget, candidate, null) ?? candidate
+                : Interlocked.CompareExchange(ref _toCaller, candidate, null) ?? candidate;
+
+        /// <summary>The pinned connection for messages from the caller (true) or from the target (false).</summary>
+        public WebSocketJsonChannel? PinnedForward(bool fromCaller) =>
+            fromCaller ? Volatile.Read(ref _toTarget) : Volatile.Read(ref _toCaller);
 
         public string CallerNode { get; } = callerNode;
 

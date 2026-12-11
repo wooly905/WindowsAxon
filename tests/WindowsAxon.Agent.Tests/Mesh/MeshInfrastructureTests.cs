@@ -244,6 +244,125 @@ public sealed class MeshInfrastructureTests : IDisposable
         Assert.Equal(bytes, await File.ReadAllBytesAsync(received.SavedPath, ct));
     }
 
+    private static readonly Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> NoRemoteTask =
+        (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0));
+
+    [Fact]
+    public async Task HubSendsLargeFileAsParallelBinarySegmentsAndRebuildsIt()
+    {
+        await using var hub = await TestHubServer.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var caps = new PeerCapabilities([MeshServiceNames.FileTransfer, MeshServiceNames.FileTransferSegments]);
+        await using var clientA = new MeshClient(hub.WebSocketUri, "Computer A", null, NoRemoteTask, caps);
+        await using var clientB = new MeshClient(hub.WebSocketUri, "Computer B", null, NoRemoteTask, caps);
+        var filesA = new FileTransferService(clientA, Path.Combine(_tempDir, "seg-recv-a"));
+        var filesB = new FileTransferService(clientB, Path.Combine(_tempDir, "seg-recv-b"));
+        TaskCompletionSource<ReceivedFileInfo> receivedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        filesB.FileReceived += info => receivedTcs.TrySetResult(info);
+        clientA.Start();
+        clientB.Start();
+
+        bool IsBinaryReadyB(PeerInfo p) => p.DisplayName == "Computer B"
+                                           && p.Capabilities.Services.Contains(MeshServiceNames.BinaryStreams);
+        await WaitUntilAsync(() => clientA.PeerInfos.Any(IsBinaryReadyB));
+
+        // Not a multiple of the 256 KB chunk, so the last segment is short.
+        var srcPath = Path.Combine(_tempDir, "big.bin");
+        var bytes = new byte[40 * 1024 * 1024 + 12345];
+        Random.Shared.NextBytes(bytes);
+        await File.WriteAllBytesAsync(srcPath, bytes, ct);
+        var expectedSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
+        var destination = Path.Combine(_tempDir, "seg-dest");
+        long lastProgress = 0;
+        var sent = await filesA.SendFileAsync("Computer B",
+                                              srcPath,
+                                              destination,
+                                              onProgress: (done, _) => lastProgress = done,
+                                              cancellationToken: ct);
+        var received = await receivedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(bytes.Length, sent.BytesTransferred);
+        Assert.Equal(bytes.Length, lastProgress);
+        Assert.Equal(Path.Combine(destination, "big.bin"), sent.SavedPath);
+        Assert.Equal(received.SavedPath, sent.SavedPath);
+        Assert.Equal(expectedSha, sent.Sha256);
+        Assert.Equal(expectedSha, received.Sha256);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(sent.SavedPath, ct));
+        Assert.Empty(Directory.GetFiles(destination, "*.part"));
+
+        // A second send of the same name gets a numbered suffix.
+        var again = await filesA.SendFileAsync("Computer B", srcPath, destination, cancellationToken: ct);
+        Assert.EndsWith("big (1).bin", again.SavedPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task HubSegmentedSendReportsReceiverRejectionOnce()
+    {
+        await using var hub = await TestHubServer.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var caps = new PeerCapabilities([MeshServiceNames.FileTransfer, MeshServiceNames.FileTransferSegments]);
+        await using var clientA = new MeshClient(hub.WebSocketUri, "Computer A", null, NoRemoteTask, caps);
+        await using var clientB = new MeshClient(hub.WebSocketUri, "Computer B", null, NoRemoteTask, caps);
+        var filesA = new FileTransferService(clientA, Path.Combine(_tempDir, "rej-recv-a"));
+        var filesB = new FileTransferService(clientB, Path.Combine(_tempDir, "rej-recv-b"));
+        var failures = new List<FileReceiveFailure>();
+        filesB.FileReceiveFailed += f =>
+        {
+            lock (failures)
+            {
+                failures.Add(f);
+            }
+        };
+        clientA.Start();
+        clientB.Start();
+        await WaitUntilAsync(() => clientA.PeerInfos.Any(p => p.DisplayName == "Computer B"));
+
+        var srcPath = Path.Combine(_tempDir, "reject.bin");
+        await File.WriteAllBytesAsync(srcPath, new byte[20 * 1024 * 1024], ct);
+
+        Task SendToRelativeFolder() => filesA.SendFileAsync("Computer B",
+                                                            srcPath,
+                                                            "relative\\dir",
+                                                            cancellationToken: ct);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(SendToRelativeFolder);
+        Assert.Contains("not an absolute folder path", ex.Message);
+        await Task.Delay(300, ct);
+        var failure = Assert.Single(failures);
+        Assert.Contains("not an absolute folder path", failure.Error);
+    }
+
+    [Fact]
+    public async Task PeerToPeerSendsLargeFileAsParallelSegments()
+    {
+        var options = new PeerMeshOptions
+        {
+            DiscoveryPort = NextTestPort(),
+            BeaconInterval = TimeSpan.FromMilliseconds(200),
+            PeerTimeout = TimeSpan.FromSeconds(4),
+            LoopbackOnly = true,
+        };
+        var caps = new PeerCapabilities([MeshServiceNames.FileTransfer, MeshServiceNames.FileTransferSegments]);
+        await using var nodeA = new PeerMeshNode("Computer A", "seg-p2p-key", NoRemoteTask, options, caps);
+        await using var nodeB = new PeerMeshNode("Computer B", "seg-p2p-key", NoRemoteTask, options, caps);
+        var ct = TestContext.Current.CancellationToken;
+        var filesA = new FileTransferService(nodeA, Path.Combine(_tempDir, "p2p-seg-a"));
+        var filesB = new FileTransferService(nodeB, Path.Combine(_tempDir, "p2p-seg-b"));
+        nodeA.Start();
+        nodeB.Start();
+        await WaitUntilAsync(() => nodeA.PeerInfos.Any(p => p.DisplayName == "Computer B")
+                                   && nodeB.PeerInfos.Any(p => p.DisplayName == "Computer A"));
+
+        var srcPath = Path.Combine(_tempDir, "p2p-big.bin");
+        var bytes = new byte[20 * 1024 * 1024 + 7];
+        Random.Shared.NextBytes(bytes);
+        await File.WriteAllBytesAsync(srcPath, bytes, ct);
+
+        var sent = await filesA.SendFileAsync("Computer B", srcPath, cancellationToken: ct);
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)), sent.Sha256);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(sent.SavedPath, ct));
+    }
+
     [Fact]
     public async Task ArtifactStoreEnforces72HourRetentionAndSanitizesFileNames()
     {

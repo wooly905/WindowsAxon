@@ -109,7 +109,9 @@ public sealed class GuardedAIFunction(ToolEntry entry,
         var observation = CardNumberMasker.Mask(text);
         if (error is not null && status == "failed")
         {
-            var message = CardNumberMasker.Mask(error.Message);
+            var message = CardNumberMasker.Mask(string.IsNullOrWhiteSpace(error.Message)
+                                                    ? error.GetType().FullName!
+                                                    : error.Message);
             observation = "Error: " + (message.Length > MaxErrorChars ? message[..MaxErrorChars] : message);
         }
         observation = success && entry.Name is "browser_read" or "web_read" ? observation : Cut(observation);

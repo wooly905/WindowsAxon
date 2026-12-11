@@ -436,7 +436,9 @@ public sealed class PeerMeshNode : IMeshNode
 
             if (!accept.Accepted)
             {
-                throw new InvalidOperationException(accept.Error ?? $"Peer '{targetNode}' rejected stream '{topic}'.");
+                throw new InvalidOperationException(!string.IsNullOrWhiteSpace(accept.Error)
+                                                        ? accept.Error
+                                                        : $"Peer '{targetNode}' rejected stream '{topic}'.");
             }
 
             return AttachDedicatedStream(tcp, channel, streamId, topic, targetNode, callCtx, metadata, accept.Metadata);

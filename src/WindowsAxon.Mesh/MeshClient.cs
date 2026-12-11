@@ -51,6 +51,13 @@ public sealed class MeshClient : IMeshNode
     private readonly ConcurrentDictionary<string, TaskCompletionSource<StreamAcceptPayload>> _pendingStreamOpens = new();
     private readonly ConcurrentDictionary<string, MeshStream> _activeStreams = new();
 
+    // Extra hub connections that carry stream data, so large transfers use several TCP connections.
+    private const int DataLaneCount = 8;
+    private static readonly TimeSpan LaneReconnectDelay = TimeSpan.FromSeconds(5);
+    private readonly WebSocketJsonChannel?[] _lanes = new WebSocketJsonChannel?[DataLaneCount];
+    private int _nextLane;
+    private volatile bool _hubHasLanes;
+
     private WebSocketJsonChannel? _channel;
     private Task? _loopTask;
     private volatile IReadOnlyList<string> _peers = [];
@@ -75,6 +82,15 @@ public sealed class MeshClient : IMeshNode
         _nodeName = nodeName.Trim();
         _token = string.IsNullOrWhiteSpace(token) ? null : token.Trim();
         _capabilities = capabilities ?? PeerCapabilities.Default;
+
+        if (!_capabilities.Services.Contains(MeshServiceNames.BinaryStreams, StringComparer.OrdinalIgnoreCase))
+        {
+            _capabilities = _capabilities with
+            {
+                Services = [.. _capabilities.Services, MeshServiceNames.BinaryStreams],
+            };
+        }
+
         _incomingHandler = incomingHandler;
     }
 
@@ -259,7 +275,9 @@ public sealed class MeshClient : IMeshNode
             var accept = await acceptTcs.Task;
             if (!accept.Accepted)
             {
-                throw new InvalidOperationException(accept.Error ?? $"Peer '{targetNode}' rejected stream '{topic}'.");
+                throw new InvalidOperationException(!string.IsNullOrWhiteSpace(accept.Error)
+                                                        ? accept.Error
+                                                        : $"Peer '{targetNode}' rejected stream '{topic}'.");
             }
 
             var stream = new MeshStream(streamId,
@@ -273,7 +291,8 @@ public sealed class MeshClient : IMeshNode
                                         {
                                             _activeStreams.TryRemove(streamId, out _);
                                             return ValueTask.CompletedTask;
-                                        });
+                                        },
+                                        PickDataChannel(targetNode, channel));
             _activeStreams[streamId] = stream;
             return stream;
         }
@@ -313,6 +332,7 @@ public sealed class MeshClient : IMeshNode
                 socket.Options.SetRequestHeader("Authorization", $"Bearer {_token}");
             }
 
+            CancellationTokenSource? lanesCts = null;
             try
             {
                 await socket.ConnectAsync(_hubUri, cancellationToken);
@@ -349,6 +369,21 @@ public sealed class MeshClient : IMeshNode
                 UpdatePeers(reg.Peers, reg.PeerInfos, reg.KnownNodes);
                 UpdateState(MeshConnectionState.Connected, $"Connected as '{reg.NodeName}' ({reg.Peers.Count} online)");
 
+                _hubHasLanes = reg.Features?.Contains(MeshHubFeatures.StreamLanes, StringComparer.OrdinalIgnoreCase)
+                               == true;
+
+                if (_hubHasLanes)
+                {
+                    lanesCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+                    for (var lane = 1; lane <= DataLaneCount; lane++)
+                    {
+                        var laneNumber = lane;
+                        var laneToken = lanesCts.Token;
+                        _ = Task.Run(() => RunLaneAsync(laneNumber, laneToken), laneToken);
+                    }
+                }
+
                 await ReceiveLoopAsync(channel, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -361,6 +396,11 @@ public sealed class MeshClient : IMeshNode
             }
             finally
             {
+                _hubHasLanes = false;
+
+                // Lanes copied the token before this; cancelling first keeps their later checks valid.
+                lanesCts?.Cancel();
+                lanesCts?.Dispose();
                 _channel = null;
                 FailAllInFlight("Connection to mesh hub was lost.");
                 UpdatePeers([], []);
@@ -385,16 +425,142 @@ public sealed class MeshClient : IMeshNode
         UpdateState(MeshConnectionState.Disconnected, "Disconnected");
     }
 
-    private async Task ReceiveLoopAsync(WebSocketJsonChannel channel, CancellationToken cancellationToken)
+    private async Task RunLaneAsync(int lane, CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
-            var envelope = await channel.ReceiveAsync(cancellationToken);
-            if (envelope is null)
+            try
+            {
+                using var socket = new ClientWebSocket();
+                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+
+                if (_token is not null)
+                {
+                    socket.Options.SetRequestHeader("Authorization", $"Bearer {_token}");
+                }
+
+                await socket.ConnectAsync(_hubUri, cancellationToken);
+                using var channel = new WebSocketJsonChannel(socket);
+                await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.LaneAttach,
+                                                            new LaneAttachPayload(_nodeName, _nodeId, lane)),
+                                        cancellationToken);
+                var ack = await channel.ReceiveAsync(cancellationToken);
+
+                if (ack?.Type != MeshMessageTypes.LaneAttached)
+                {
+                    return;
+                }
+
+                Volatile.Write(ref _lanes[lane - 1], channel);
+
+                try
+                {
+                    await LaneReceiveLoopAsync(channel, cancellationToken);
+                }
+                finally
+                {
+                    Interlocked.CompareExchange(ref _lanes[lane - 1], null, channel);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception)
+            {
+                // A lane is optional: streams fall back to the other lanes or the primary connection.
+                // Any connect or receive failure only ends this lane, so retry it after a delay.
+            }
+
+            try
+            {
+                await Task.Delay(LaneReconnectDelay, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    // A lane carries only stream data: binary chunks and the close that follows them.
+    private async Task LaneReceiveLoopAsync(WebSocketJsonChannel channel, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var frame = await channel.ReceiveFrameAsync(cancellationToken);
+
+            if (frame is null)
             {
                 return;
             }
 
+            if (frame.Binary is { } binary)
+            {
+                await DeliverBinaryFrameAsync(binary, cancellationToken);
+            }
+            else if (frame.Envelope is { Type: MeshMessageTypes.StreamClose } envelope
+                     && envelope.DeserializePayload<StreamClosePayload>() is { } close
+                     && _activeStreams.TryGetValue(close.StreamId, out var stream))
+            {
+                stream.DeliverClose(close);
+            }
+        }
+    }
+
+    private async Task DeliverBinaryFrameAsync(byte[] frame, CancellationToken cancellationToken)
+    {
+        if (StreamChunkFrame.TryDecode(frame, out var streamId, out var sequence, out var data)
+            && _activeStreams.TryGetValue(streamId, out var stream))
+        {
+            await stream.DeliverBinaryChunkAsync(sequence, data, cancellationToken);
+        }
+    }
+
+    /// <summary>Returns the connection for a stream's binary data, or null to send JSON chunks.</summary>
+    private WebSocketJsonChannel? PickDataChannel(string remoteNode, WebSocketJsonChannel primary)
+    {
+        if (!_hubHasLanes || !PeerHasService(remoteNode, MeshServiceNames.BinaryStreams))
+        {
+            return null;
+        }
+
+        for (var i = 0; i < DataLaneCount; i++)
+        {
+            var index = (int)((uint)Interlocked.Increment(ref _nextLane) % DataLaneCount);
+
+            if (Volatile.Read(ref _lanes[index]) is { State: WebSocketState.Open } lane)
+            {
+                return lane;
+            }
+        }
+
+        return primary;
+    }
+
+    private bool PeerHasService(string node, string service) =>
+        _peerInfos.Any(p => (string.Equals(p.DisplayName, node, StringComparison.OrdinalIgnoreCase)
+                             || string.Equals(p.NodeId, node, StringComparison.Ordinal))
+                            && p.Capabilities.Services.Contains(service, StringComparer.OrdinalIgnoreCase));
+
+    private async Task ReceiveLoopAsync(WebSocketJsonChannel channel, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var frame = await channel.ReceiveFrameAsync(cancellationToken);
+
+            if (frame is null)
+            {
+                return;
+            }
+
+            if (frame.Binary is { } binary)
+            {
+                await DeliverBinaryFrameAsync(binary, cancellationToken);
+                continue;
+            }
+
+            var envelope = frame.Envelope!;
             switch (envelope.Type)
             {
                 case MeshMessageTypes.PeersUpdated:
@@ -641,7 +807,8 @@ public sealed class MeshClient : IMeshNode
                                             {
                                                 _activeStreams.TryRemove(open.StreamId, out _);
                                                 return ValueTask.CompletedTask;
-                                            });
+                                            },
+                                            PickDataChannel(open.CallerNode, channel));
                 _activeStreams[open.StreamId] = stream;
                 await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.StreamAccept,
                                                             new StreamAcceptPayload(open.StreamId, true, acceptMeta)),

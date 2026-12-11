@@ -16,6 +16,12 @@ public static class MeshServiceNames
     public const string FileTransfer = "file.transfer";
     public const string ArtifactFetch = "artifact.fetch";
     public const string Jobs = "jobs";
+
+    /// <summary>The node accepts stream chunks as binary WebSocket frames.</summary>
+    public const string BinaryStreams = "mesh.binary-streams";
+
+    /// <summary>The node accepts a file split into segments sent over parallel streams.</summary>
+    public const string FileTransferSegments = "file.transfer.segments";
 }
 
 /// <summary>Presence and capability snapshot of a connected node.</summary>

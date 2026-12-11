@@ -877,6 +877,7 @@ appTools,
             [
                 MeshServiceNames.AgentTask,
                 MeshServiceNames.FileTransfer,
+                MeshServiceNames.FileTransferSegments,
                 MeshServiceNames.ArtifactFetch,
                 MeshServiceNames.Jobs,
             ],
