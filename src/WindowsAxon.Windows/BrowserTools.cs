@@ -134,6 +134,7 @@ public sealed class BrowserTools(string dataFolder) : IApprovalRule, ICancelable
                 }
                 else
                 {
+                    ChildProcesses.Detach(process);
                     process.Dispose();
                 }
 

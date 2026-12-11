@@ -5,6 +5,7 @@ using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Selection;
 using WindowsAxon.App.Updates;
 using WindowsAxon.Mesh.Updates;
+using WindowsAxon.Windows;
 using Microsoft.Extensions.AI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -126,6 +127,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
             _activeDialog?.Hide();
             _promptCompletion?.TrySetCanceled();
             _service.Dispose();
+            ChildProcesses.CloseAll(ChildGrace, ChildKillWait);
         };
     }
 
@@ -138,10 +140,15 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
     private static Version CurrentVersion => typeof(MainWindow).Assembly.GetName().Version ?? new Version(0, 0, 0);
 
     /// <summary>True when an update can restart the app: no request, remote request, approval, or dialog is open.</summary>
+    private static readonly TimeSpan ChildGrace = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ChildKillWait = TimeSpan.FromSeconds(5);
+
+    // An elevated helper, such as a stopped script that is still ending, cannot be stopped from here; wait for it.
     private bool IsIdleForUpdate => !ViewModel.IsBusy
         && !_service.IsRemoteTaskRunning
         && _promptCompletion is null
-        && _activeDialog is null;
+        && _activeDialog is null
+        && !ChildProcesses.HasUnstoppable();
 
     /// <summary>Reads the chat that the previous process saved before it installed an update.</summary>
     private ChatSnapshot? TakeChatSnapshot()
@@ -390,6 +397,13 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         _chatSnapshot.Save(ViewModel.CreateSnapshot(agent, remoteAgents));
         try
         {
+            // The new version starts only after every helper process of this version has exited.
+            _service.Dispose();
+            if (ChildProcesses.CloseAll(ChildGrace, ChildKillWait) is { Count: > 0 } remaining)
+            {
+                throw new InvalidOperationException($"Child processes are still running: {string.Join(", ", remaining)}.");
+            }
+
             var arguments = Environment.GetCommandLineArgs()
                 .Skip(1)
                 .Where(a => !string.Equals(a, ChatSnapshotFile.RestoreArgument, StringComparison.OrdinalIgnoreCase))
@@ -400,6 +414,13 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         catch
         {
             _chatSnapshot.Delete();
+            if (agent is { } saved)
+            {
+                _service.RestoreLocalAgent(saved);
+            }
+
+            _service.RestoreRemoteAgents(remoteAgents);
+            _service.StartMesh();
             throw;
         }
 
@@ -524,6 +545,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
             {
                 UseShellExecute = true
             });
+            ChildProcesses.Detach(process);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {

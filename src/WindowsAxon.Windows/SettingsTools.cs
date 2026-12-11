@@ -123,6 +123,7 @@ public sealed class SettingsTools(UndoJournal journal, string session) : IUndoRe
             return false;
         }
 
+        ChildProcesses.Detach(process);
         var startTimestamp = Stopwatch.GetTimestamp();
         while (Stopwatch.GetElapsedTime(startTimestamp) < TimeSpan.FromSeconds(10))
         {
@@ -150,7 +151,8 @@ public sealed class SettingsTools(UndoJournal journal, string session) : IUndoRe
             start.ArgumentList.Add(argument);
         }
 
-        Process.Start(start)?.Dispose();
+        using var process = Process.Start(start);
+        ChildProcesses.Detach(process);
         return "Windows accepted the open request. The resulting window has not been verified.";
     }
 
