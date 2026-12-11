@@ -2,6 +2,14 @@ using Microsoft.Extensions.Hosting.WindowsServices;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
 
+// An update restart starts the new process before the old one exits, so wait for it briefly.
+if (!SingleInstance.TryAcquire("WindowsAxon.Hub", TimeSpan.FromSeconds(30)))
+{
+    Console.Error.WriteLine("Another WindowsAxon.Hub is already running on this computer.");
+
+    return 1;
+}
+
 // A Windows service starts in System32, so read appsettings.json from the executable folder.
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 {
@@ -54,3 +62,4 @@ if (HubUpdateService.RestartRequested)
     HubUpdateService.Restart(args);
 }
 
+return 0;
