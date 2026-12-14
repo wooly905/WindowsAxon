@@ -43,6 +43,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     private static readonly TimeSpan McpConnectTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan RemoteSessionIdleTimeout = TimeSpan.FromMinutes(30);
+    private static readonly HttpClient HubHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     /// <summary>The names of every tool that a chat registers: the built-in tools and the listed tools of each MCP server.</summary>
     public IReadOnlySet<string> ToolNames =>
@@ -175,6 +176,42 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     public string MeshStatusMessage => _meshNode?.StatusMessage ?? (Settings.Chat.Mesh.IsEnabled ? "Disconnected" : "Disabled");
 
     public string EffectiveMeshNodeName => _meshNode?.NodeName ?? Settings.Chat.Mesh.EffectiveNodeName;
+
+    /// <summary>Reads the hub product version from its /version endpoint; returns null when the hub does not answer.</summary>
+    public async Task<string?> GetHubVersionAsync(CancellationToken cancellationToken = default)
+    {
+        if (!Uri.TryCreate(Settings.Chat.Mesh.HubUrl?.Trim(), UriKind.Absolute, out var hubUri))
+        {
+            return null;
+        }
+
+        var versionUri = new UriBuilder(hubUri)
+        {
+            Scheme = hubUri.Scheme == "wss" ? Uri.UriSchemeHttps : Uri.UriSchemeHttp,
+            Path = "/version",
+            Query = "",
+            Port = hubUri.Port,
+        }.Uri;
+
+        try
+        {
+            using var response = await HubHttp.GetAsync(versionUri, cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+
+            return json.RootElement.TryGetProperty("version", out var version) ? version.GetString() : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
+                                       or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     public void PruneExpiredArtifacts() => _artifactStore.PruneExpired();
 

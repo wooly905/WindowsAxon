@@ -10,6 +10,12 @@ internal static class HubEndpoints
     private const string IndexResourceName = "WindowsAxon.Hub.wwwroot.index.html";
     private static readonly Lazy<string> IndexHtml = new(LoadIndexHtml);
 
+    // ProductVersion of the hub; build metadata such as "+<commit>" is dropped.
+    internal static string ProductVersion { get; } =
+        (typeof(HubEndpoints).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? typeof(HubEndpoints).Assembly.GetName().Version?.ToString()
+            ?? "0.0.0").Split('+')[0];
+
     public static void Map(WebApplication app, string? configuredToken, Func<int?> getUiPort)
     {
         app.MapWhen(
@@ -17,7 +23,7 @@ internal static class HubEndpoints
             uiApp =>
             {
                 // Clear any endpoint matched by WebApplication's implicit top-level UseRouting()
-                // so hub-port routes (/ws, /health) cannot leak onto the UI port.
+                // so hub-port routes (/ws, /health, /version) cannot leak onto the UI port.
                 uiApp.Use((context, next) =>
                 {
                     context.SetEndpoint(null);
@@ -51,6 +57,8 @@ internal static class HubEndpoints
             onlineNodes = router.OnlineNodes,
             autoUpdate = new { status = updates.Status, reason = updates.Reason },
         }));
+
+        app.MapGet("/version", () => Results.Ok(new { version = ProductVersion }));
 
         app.Map("/ws", async (HttpContext context, MeshHubRouter router) =>
         {

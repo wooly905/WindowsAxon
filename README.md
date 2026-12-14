@@ -81,7 +81,8 @@ The target computer runs the agent session and sends required approvals back to 
 
 For Central Server mode, start the Hub executable and set **Hub URL** in each App.
 Use `ws://<hub-host>:5250/ws` for the default Hub listener.
-The same listener serves `/health`.
+The same listener serves `/health` and `/version`.
+`/version` returns the Hub product version. The App shows it in Network settings after it connects to the Hub.
 Set `Hub:Token` or `WINDOWSAXON_HUB_TOKEN` on the Hub and enter the same token in the App to require WebSocket authentication.
 The node dashboard uses port `80` by default. Set `Hub:UiPort` to change it.
 The dashboard has a **Nodes** tab and a **Node Logs** tab.

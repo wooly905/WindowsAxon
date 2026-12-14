@@ -66,6 +66,13 @@ public sealed class HubWebUiTests
             var healthOnHubPort = await http.GetAsync(new Uri(hubUri, "/health"), ct);
             Assert.Equal(HttpStatusCode.OK, healthOnHubPort.StatusCode);
 
+            var versionPayload = await http.GetFromJsonAsync<JsonElement>(new Uri(hubUri, "/version"), ct);
+            Assert.Equal(HubEndpoints.ProductVersion, versionPayload.GetProperty("version").GetString());
+            Assert.DoesNotContain('+', HubEndpoints.ProductVersion);
+
+            var versionOnUiPort = await http.GetAsync(new Uri(uiUri, "/version"), ct);
+            Assert.Equal(HttpStatusCode.NotFound, versionOnUiPort.StatusCode);
+
             var uiOnHubPort = await http.GetAsync(hubUri, ct);
             Assert.Equal(HttpStatusCode.NotFound, uiOnHubPort.StatusCode);
 

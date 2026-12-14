@@ -203,10 +203,18 @@ public sealed partial class MainWindow
         };
         removeToken.Unchecked += (_, _) => token.IsEnabled = true;
 
+        var hubVersionText = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.75,
+            Visibility = Visibility.Collapsed,
+        };
+
         var hubPanel = new StackPanel { Spacing = 10 };
         hubPanel.Children.Add(hubUrl);
         hubPanel.Children.Add(token);
         hubPanel.Children.Add(removeToken);
+        hubPanel.Children.Add(hubVersionText);
 
         void RefreshSecretIndicators(MeshSettings current)
         {
@@ -247,9 +255,40 @@ public sealed partial class MainWindow
             TextWrapping = TextWrapping.Wrap,
         };
 
-        void OnStateChanged(MeshConnectionState _, string message) => DispatcherQueue.TryEnqueue(() => statusText.Text = $"Status: {message}");
+        void OnStateChanged(MeshConnectionState _, string message) => DispatcherQueue.TryEnqueue(() =>
+        {
+            statusText.Text = $"Status: {message}";
+            RefreshHubVersion();
+        });
+
+        // Bumped on every refresh so a slow reply from an earlier connection cannot overwrite a newer one.
+        var hubVersionRequest = 0;
+
+        async void RefreshHubVersion()
+        {
+            var request = ++hubVersionRequest;
+            var connected = _service.Settings.Chat.Mesh.EffectiveMode == MeshMode.CentralServer
+                && _service.MeshState == MeshConnectionState.Connected;
+
+            if (!connected)
+            {
+                hubVersionText.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            var version = await _service.GetHubVersionAsync();
+
+            if (request != hubVersionRequest)
+            {
+                return;
+            }
+
+            hubVersionText.Text = $"Hub version: {version ?? "unknown"}";
+            hubVersionText.Visibility = Visibility.Visible;
+        }
 
         _service.MeshStateChanged += OnStateChanged;
+        RefreshHubVersion();
 
         var content = new StackPanel { Spacing = 12 };
         content.Children.Add(SectionHeading("Network (Distributed WindowsAxon)"));
