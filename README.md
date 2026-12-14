@@ -44,7 +44,7 @@ flowchart LR
 | [WindowsAxon.Windows](src/WindowsAxon.Windows) | Implements tools for Windows, file access, desktop controls, browsers, and scripts. |
 | [WindowsAxon.ScriptHost](src/WindowsAxon.ScriptHost) | Runs approved scripts that need administrator rights in a separate process. |
 | [WindowsAxon.Mesh](src/WindowsAxon.Mesh) | Handles peer discovery, task dispatch, parallel work, MapReduce, file transfer, artifacts, node log upload, and update checks. |
-| [WindowsAxon.Hub](src/WindowsAxon.Hub) | Relays WebSocket messages in Central Server mode, stores node logs, and serves the node dashboard. |
+| [WindowsAxon.Hub](src/WindowsAxon.Hub) | Relays WebSocket messages in Central Server mode, stores node logs and shared files, and serves the node dashboard. |
 | [WindowsAxon.Eval](src/WindowsAxon.Eval) | Runs agent evaluation cases with a configured model and simulated tools. |
 
 The agent checks the approval policy before executing a tool call.
@@ -93,6 +93,16 @@ The App keeps unsent records in `logs\hub-outbox` and sends them when the Hub ac
 The Hub stores them in `node-logs\<node>\yyyyMMdd.jsonl` next to the Hub executable and deletes files older than 30 days.
 Set `Hub:Logs:Path` and `Hub:Logs:RetentionDays` to change these values, or set `Hub:Logs:Enabled` to `false` to turn central logs off.
 The **Node Logs** tab and `/api/logs` require the Hub token when a token is set.
+
+In Central Server mode, the Hub also keeps a shared file store.
+The agent uses `hub_file_upload`, `hub_file_list`, and `hub_file_download` to work with it.
+Any connected App can upload a file of any size, list the stored files, and download any of them.
+Each upload gets its own id, so two files with the same name are both kept.
+The Hub writes each file to `hub-files\<id>` next to the Hub executable and keeps it until you delete it.
+The Hub moves a file into place only after the file and its metadata are on disk.
+An interrupted download resumes when the agent downloads the same id to the same folder again.
+The file store and `/api/files` on the Hub port require the Hub token. Without a token, the file store is off.
+Set `Hub:Files:Path` to change the folder, or set `Hub:Files:Enabled` to `false` to turn the file store off.
 
 The Hub runs in a console or as a Windows service.
 To run it as a service, create the service with `sc.exe create WindowsAxon.Hub binPath= "<path>\WindowsAxon.Hub.win-x64.exe" start= auto`.

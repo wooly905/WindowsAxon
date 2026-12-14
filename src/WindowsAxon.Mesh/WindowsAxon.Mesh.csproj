@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="WindowsAxon.Agent.Tests" />
+    <InternalsVisibleTo Include="WindowsAxon.Hub" />
   </ItemGroup>
 </Project>
 

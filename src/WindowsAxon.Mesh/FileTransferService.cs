@@ -632,7 +632,7 @@ public sealed class FileTransferService
         return Path.GetFullPath(destinationPath);
     }
 
-    private static string ReserveUniqueDestinationPath(string folder, string fileName)
+    internal static string ReserveUniqueDestinationPath(string folder, string fileName)
     {
         var candidate = Path.Combine(folder, fileName);
         if (!File.Exists(candidate))

@@ -44,6 +44,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     private static readonly TimeSpan McpConnectTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan RemoteSessionIdleTimeout = TimeSpan.FromMinutes(30);
     private static readonly HttpClient HubHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient HubFileHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>The names of every tool that a chat registers: the built-in tools and the listed tools of each MCP server.</summary>
     public IReadOnlySet<string> ToolNames =>
@@ -122,6 +123,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     private MeshJobService? _meshJobs;
     private ArtifactService? _meshArtifacts;
     private FileTransferService? _meshFiles;
+    private HubFileClient? _hubFiles;
     private MeshOrchestrator? _meshOrchestrator;
 
     public event Action? EmergencyStopRequested;
@@ -429,6 +431,11 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                                    () => EffectiveMeshNodeName,
                                                    () => _currentCallContext.Value,
                                                    msg => ToolStarted?.Invoke(msg, "")));
+            }
+
+            if (Settings.Chat.Mesh.EffectiveMode == MeshMode.CentralServer)
+            {
+                ToolRegistration.Add(catalog, new HubFileTools(() => _hubFiles, msg => ToolStarted?.Invoke(msg, "")));
             }
             var mcpAgents = await AddMcpServersAsync(catalog, _toolSet, cancellationToken);
             var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs"),
@@ -925,6 +932,7 @@ appTools,
             ],
             OsDescription: Environment.OSVersion.VersionString);
         IMeshNode node;
+        HubFileClient? hubFiles = null;
         if (mode == MeshMode.CentralServer)
         {
             var token = !string.IsNullOrEmpty(mesh.Token) && mesh.Token.StartsWith(MeshSettings.CredentialPrefix, StringComparison.Ordinal)
@@ -936,6 +944,7 @@ appTools,
                                   HandleIncomingRemoteTaskAsync,
                                   capabilities,
                                   hubLogs: _hubLogs);
+            hubFiles = new HubFileClient(HubFileHttp, new Uri(mesh.HubUrl.Trim()), token, mesh.EffectiveNodeName);
         }
         else
         {
@@ -1004,6 +1013,7 @@ appTools,
         _meshJobs = jobs;
         _meshArtifacts = artifacts;
         _meshFiles = files;
+        _hubFiles = hubFiles;
         _meshOrchestrator = orchestrator;
         _meshNode = node;
         node.Start();
@@ -1017,6 +1027,7 @@ appTools,
         previousJobs?.Dispose();
         _meshArtifacts = null;
         _meshFiles = null;
+        _hubFiles = null;
         _meshOrchestrator = null;
 
         var previous = Interlocked.Exchange(ref _meshNode, null);
@@ -1381,6 +1392,20 @@ appTools,
                                                            RemoteToolStarted?.Invoke(activeTask.CallerNode, tool, "");
                                                        }
                                                    }));
+            }
+
+            if (Settings.Chat.Mesh.EffectiveMode == MeshMode.CentralServer)
+            {
+                void ReportHubFileTool(string tool)
+                {
+                    if (binding.CurrentTask is { } activeTask)
+                    {
+                        activeTask.ReportToolStarted(tool);
+                        RemoteToolStarted?.Invoke(activeTask.CallerNode, tool, "");
+                    }
+                }
+
+                ToolRegistration.Add(catalog, new HubFileTools(() => _hubFiles, ReportHubFileTool));
             }
 
             // Before toolNames: skills that list MCP tools need them in the catalog.

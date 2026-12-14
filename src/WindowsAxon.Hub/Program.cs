@@ -53,6 +53,18 @@ if (builder.Configuration.GetValue("Hub:Logs:Enabled", true))
     builder.Services.AddHostedService<HubLogRetentionService>();
 }
 
+if (builder.Configuration.GetValue("Hub:Files:Enabled", true))
+{
+    var filesPath = builder.Configuration["Hub:Files:Path"];
+
+    if (string.IsNullOrWhiteSpace(filesPath))
+    {
+        filesPath = Path.Combine(AppContext.BaseDirectory, "hub-files");
+    }
+
+    builder.Services.AddSingleton(new HubFileStore(filesPath));
+}
+
 var app = builder.Build();
 var configuredToken = app.Configuration["Hub:Token"];
 if (string.IsNullOrWhiteSpace(configuredToken))
@@ -62,7 +74,7 @@ if (string.IsNullOrWhiteSpace(configuredToken))
 
 if (string.IsNullOrWhiteSpace(configuredToken))
 {
-    app.Logger.LogWarning("Hub:Token / WINDOWSAXON_HUB_TOKEN is not set. Accepting unauthenticated WebSocket connections.");
+    app.Logger.LogWarning("Hub:Token / WINDOWSAXON_HUB_TOKEN is not set. Accepting unauthenticated WebSocket connections. The file store is off.");
 }
 
 var uiPortSection = app.Configuration.GetSection("Hub:UiPort");

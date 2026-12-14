@@ -1,7 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Http.Features;
 
 namespace WindowsAxon.Hub;
 
@@ -59,6 +61,13 @@ internal static class HubEndpoints
         }));
 
         app.MapGet("/version", () => Results.Ok(new { version = ProductVersion }));
+
+        app.MapGet("/api/files", (HttpContext context) => ListFiles(context, configuredToken));
+        app.MapGet("/api/files/{id}",
+                   (HttpContext context, string id) => DownloadFile(context, configuredToken, id));
+        app.MapPut("/api/files",
+                   (HttpContext context, CancellationToken cancellationToken) =>
+                       UploadFileAsync(context, configuredToken, cancellationToken));
 
         app.Map("/ws", async (HttpContext context, MeshHubRouter router) =>
         {
@@ -127,6 +136,119 @@ internal static class HubEndpoints
                                                   limit));
 
         return Results.Ok(new { nodes = store.Nodes(), count = records.Count, records });
+    }
+
+    private static bool TryGetFileStore(HttpContext context,
+                                        string? configuredToken,
+                                        [NotNullWhen(true)] out HubFileStore? store,
+                                        [NotNullWhen(false)] out IResult? error)
+    {
+        store = null;
+        error = null;
+
+        // Without a token any client could read every stored file, so the file store needs one.
+        if (string.IsNullOrWhiteSpace(configuredToken)
+            || context.RequestServices.GetService<HubFileStore>() is not { } found)
+        {
+            error = Results.NotFound(new
+            {
+                error = "The file store is off on this hub. Set Hub:Token and keep Hub:Files:Enabled true.",
+            });
+
+            return false;
+        }
+
+        if (!IsAuthorized(context.Request.Headers.Authorization.ToString(), configuredToken))
+        {
+            error = Results.Unauthorized();
+
+            return false;
+        }
+
+        store = found;
+
+        return true;
+    }
+
+    private static IResult ListFiles(HttpContext context, string? configuredToken)
+    {
+        if (!TryGetFileStore(context, configuredToken, out var store, out var error))
+        {
+            return error;
+        }
+
+        var files = store.List();
+
+        return Results.Ok(new { count = files.Count, files });
+    }
+
+    private static IResult DownloadFile(HttpContext context, string? configuredToken, string id)
+    {
+        if (!TryGetFileStore(context, configuredToken, out var store, out var error))
+        {
+            return error;
+        }
+
+        if (!store.TryGet(id, out var info, out var dataPath))
+        {
+            return Results.NotFound(new { error = $"No file with id '{id}'." });
+        }
+
+        var stream = new FileStream(dataPath,
+                                    FileMode.Open,
+                                    FileAccess.Read,
+                                    FileShare.Read,
+                                    1024 * 1024,
+                                    useAsync: true);
+
+        return Results.File(stream, "application/octet-stream", info.FileName, enableRangeProcessing: true);
+    }
+
+    private static async Task<IResult> UploadFileAsync(HttpContext context,
+                                                       string? configuredToken,
+                                                       CancellationToken cancellationToken)
+    {
+        if (!TryGetFileStore(context, configuredToken, out var store, out var error))
+        {
+            return error;
+        }
+
+        var name = context.Request.Query["name"].ToString();
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Results.BadRequest(new { error = "name is required." });
+        }
+
+        if (context.Request.ContentLength is not { } length)
+        {
+            return Results.Json(new { error = "Content-Length is required." },
+                                statusCode: StatusCodes.Status411LengthRequired);
+        }
+
+        // Files have no size limit, so lift the Kestrel default of 30 MB for this request.
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
+        {
+            bodySize.MaxRequestBodySize = null;
+        }
+
+        var node = context.Request.Query["node"].ToString();
+        var uploadedBy = string.IsNullOrWhiteSpace(node) ? "unknown" : node;
+
+        try
+        {
+            var info = await store.SaveAsync(name, uploadedBy, length, context.Request.Body, cancellationToken);
+
+            return Results.Created($"/api/files/{info.Id}", info);
+        }
+        catch (InvalidDataException ex)
+        {
+            return Results.BadRequest(new { error = ex.Message });
+        }
+        catch (IOException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status507InsufficientStorage);
+        }
     }
 
     private static bool TryParseTime(string? text, out DateTimeOffset? value)

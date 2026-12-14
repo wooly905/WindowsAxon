@@ -12,7 +12,8 @@ namespace WindowsAxon.Hub;
 public sealed class HubUpdateService(MeshHubRouter router,
                                      IHostApplicationLifetime lifetime,
                                      IConfiguration configuration,
-                                     ILogger<HubUpdateService> logger) : BackgroundService
+                                     ILogger<HubUpdateService> logger,
+                                     HubFileStore? files = null) : BackgroundService
 {
     private static readonly TimeSpan StartDelay = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(1);
@@ -115,7 +116,7 @@ public sealed class HubUpdateService(MeshHubRouter router,
                                                                            Path.Combine(Path.GetTempPath(),
                                                                                         "WindowsAxon.Hub-update"),
                                                                            cancellationToken);
-            while (!router.IsIdle)
+            while (!router.IsIdle || files is { IsIdle: false })
             {
                 await Task.Delay(IdlePoll, cancellationToken);
             }
