@@ -15,7 +15,7 @@ public sealed record HubFileInfo(string Id,
 
 public sealed record HubFileDownloadResult(HubFileInfo File, string SavedPath);
 
-/// <summary>Uploads, lists, and downloads files in the central Hub file store over the Hub HTTP port.</summary>
+/// <summary>Uploads, lists, downloads, and deletes files in the central Hub file store over the Hub HTTP port.</summary>
 public sealed class HubFileClient
 {
     private const int BufferBytes = 1024 * 1024;
@@ -84,6 +84,19 @@ public sealed class HubFileClient
         await EnsureSuccessAsync(response, cancellationToken);
 
         return (await ReadJsonAsync<HubFileList>(response, cancellationToken)).Files;
+    }
+
+    /// <summary>Permanently deletes a file from the Hub file store for every node and returns its details.</summary>
+    public async Task<HubFileInfo> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
+
+        var fileUri = new Uri($"{_filesUri.AbsoluteUri}/{Uri.EscapeDataString(fileId.Trim().ToLowerInvariant())}");
+        using var request = CreateRequest(HttpMethod.Delete, fileUri);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await ReadJsonAsync<HubFileInfo>(response, cancellationToken);
     }
 
     /// <summary>

@@ -81,7 +81,7 @@ public sealed class HubFileStore
         }
         catch
         {
-            DeleteStagingFolder(staging);
+            DeleteFolderQuietly(staging);
 
             throw;
         }
@@ -130,6 +130,33 @@ public sealed class HubFileStore
 
         info = stored;
         dataPath = data;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Permanently deletes a stored file. Returns false when no file has <paramref name="id"/>.
+    /// Throws <see cref="HubFileInUseException"/> when the file is being downloaded, and then keeps the file.
+    /// </summary>
+    public bool Delete(string id, [NotNullWhen(true)] out HubFileInfo? info)
+    {
+        if (!TryGet(id, out info, out var dataPath))
+        {
+            return false;
+        }
+
+        // A download holds the data file open without FileShare.Delete, so this fails before anything is removed.
+        // After the data file is gone, TryGet no longer finds the id even if the folder stays.
+        try
+        {
+            File.Delete(dataPath);
+        }
+        catch (IOException ex)
+        {
+            throw new HubFileInUseException(info, ex);
+        }
+
+        DeleteFolderQuietly(Path.GetDirectoryName(dataPath)!);
 
         return true;
     }
@@ -190,7 +217,7 @@ public sealed class HubFileStore
         }
     }
 
-    private static void DeleteStagingFolder(string folder)
+    private static void DeleteFolderQuietly(string folder)
     {
         try
         {
@@ -201,7 +228,16 @@ public sealed class HubFileStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The next Hub start deletes the staging root, so a locked leftover does no harm.
+            // A locked leftover has no data file or sits in the staging root, so no reader treats it as a file.
         }
     }
+}
+
+/// <summary>A stored file is open for a download, so the Hub cannot delete it now.</summary>
+public sealed class HubFileInUseException(HubFileInfo file, Exception innerException)
+    : IOException($"'{file.FileName}' (id {file.Id}) is being downloaded by a node, so the Hub did not delete it. "
+                  + "Try again after the download ends.",
+                  innerException)
+{
+    public HubFileInfo File { get; } = file;
 }

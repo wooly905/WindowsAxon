@@ -59,6 +59,17 @@ internal sealed class HubFileTools(Func<HubFileClient?> getClient, Action<string
         };
     }
 
+    [Tool("hub_file_delete",
+          "files",
+          "Permanently delete a file from the central Hub file store by its id. The file disappears for every computer on the Hub. Fails while another computer downloads it. No undo.",
+          RiskLevel.Danger)]
+    public async Task<object> DeleteAsync(string fileId, CancellationToken cancellationToken = default)
+    {
+        var deleted = await RequireClient().DeleteAsync(fileId, cancellationToken);
+
+        return new { Deleted = true, File = deleted };
+    }
+
     private HubFileClient RequireClient() =>
         getClient()
         ?? throw new InvalidOperationException("The Hub file store needs Central Server mode. "

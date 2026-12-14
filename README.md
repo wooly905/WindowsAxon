@@ -95,10 +95,12 @@ Set `Hub:Logs:Path` and `Hub:Logs:RetentionDays` to change these values, or set 
 The **Node Logs** tab and `/api/logs` require the Hub token when a token is set.
 
 In Central Server mode, the Hub also keeps a shared file store.
-The agent uses `hub_file_upload`, `hub_file_list`, and `hub_file_download` to work with it.
-Any connected App can upload a file of any size, list the stored files, and download any of them.
+The agent uses `hub_file_upload`, `hub_file_list`, `hub_file_download`, and `hub_file_delete` to work with it.
+Any connected App can upload a file of any size, list the stored files, download any of them, and delete any of them.
 Each upload gets its own id, so two files with the same name are both kept.
-The Hub writes each file to `hub-files\<id>` next to the Hub executable and keeps it until you delete it.
+The Hub writes each file to `hub-files\<id>` next to the Hub executable and keeps it until a node deletes it.
+`hub_file_delete` is a dangerous action, because the delete is permanent for every node.
+The Hub refuses to delete a file while a node downloads it.
 The Hub moves a file into place only after the file and its metadata are on disk.
 An interrupted download resumes when the agent downloads the same id to the same folder again.
 The file store and `/api/files` on the Hub port require the Hub token. Without a token, the file store is off.

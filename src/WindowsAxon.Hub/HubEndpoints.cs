@@ -68,6 +68,8 @@ internal static class HubEndpoints
         app.MapPut("/api/files",
                    (HttpContext context, CancellationToken cancellationToken) =>
                        UploadFileAsync(context, configuredToken, cancellationToken));
+        app.MapDelete("/api/files/{id}",
+                      (HttpContext context, string id) => DeleteFile(context, configuredToken, id));
 
         app.Map("/ws", async (HttpContext context, MeshHubRouter router) =>
         {
@@ -202,6 +204,25 @@ internal static class HubEndpoints
                                     useAsync: true);
 
         return Results.File(stream, "application/octet-stream", info.FileName, enableRangeProcessing: true);
+    }
+
+    private static IResult DeleteFile(HttpContext context, string? configuredToken, string id)
+    {
+        if (!TryGetFileStore(context, configuredToken, out var store, out var error))
+        {
+            return error;
+        }
+
+        try
+        {
+            return store.Delete(id, out var info)
+                ? Results.Ok(info)
+                : Results.NotFound(new { error = $"No file with id '{id}'." });
+        }
+        catch (HubFileInUseException ex)
+        {
+            return Results.Conflict(new { error = ex.Message });
+        }
     }
 
     private static async Task<IResult> UploadFileAsync(HttpContext context,

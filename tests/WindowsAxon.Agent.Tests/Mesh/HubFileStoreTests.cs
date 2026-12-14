@@ -71,6 +71,43 @@ public sealed class HubFileStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task NodeDeletesAFileForEveryNodeButNotWhileItIsInUse()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new HubFileStore(Path.Combine(_root, "hub"));
+        await using var app = await StartHubAsync(HubToken, store, ct);
+        using var http = new HttpClient();
+        var client = new HubFileClient(http, HubUrl(app), HubToken, "Workstation-01");
+        var kept = await client.UploadAsync(WriteRandomFile(Path.Combine(_root, "a", "kept.bin"), 1000),
+                                            cancellationToken: ct);
+        var removed = await client.UploadAsync(WriteRandomFile(Path.Combine(_root, "b", "removed.bin"), 1000),
+                                               cancellationToken: ct);
+
+        // A download holds the data file open, so the Hub keeps the file.
+        Assert.True(store.TryGet(removed.Id, out _, out var dataPath));
+        await using (new FileStream(dataPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var inUse = await Assert.ThrowsAsync<HttpRequestException>(() => client.DeleteAsync(removed.Id, ct));
+            Assert.Equal(HttpStatusCode.Conflict, inUse.StatusCode);
+            Assert.Equal("The Hub file store returned 409 Conflict: "
+                         + $"'removed.bin' (id {removed.Id}) is being downloaded by a node, so the Hub did not delete it. "
+                         + "Try again after the download ends.",
+                         inUse.Message);
+        }
+
+        Assert.Equal([removed.Id, kept.Id], (await client.ListAsync(ct)).Select(f => f.Id));
+
+        var deleted = await client.DeleteAsync(removed.Id.ToUpperInvariant(), ct);
+
+        Assert.Equal(removed.Id, deleted.Id);
+        Assert.Equal([kept.Id], (await client.ListAsync(ct)).Select(f => f.Id));
+        Assert.False(Directory.Exists(Path.Combine(store.Root, removed.Id)));
+
+        var missing = await Assert.ThrowsAsync<HttpRequestException>(() => client.DeleteAsync(removed.Id, ct));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
     public async Task FileStoreNeedsTheHubTokenAndIsOffWithoutOne()
     {
         var ct = TestContext.Current.CancellationToken;
