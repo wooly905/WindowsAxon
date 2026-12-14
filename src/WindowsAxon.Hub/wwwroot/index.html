@@ -161,6 +161,53 @@
       flex-wrap: wrap;
       gap: 8px;
     }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab {
+      padding: 8px 16px;
+      border: none;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      background: none;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .tab:hover { color: var(--text); }
+    .tab[aria-selected="true"] {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+    .toolbar {
+      justify-content: flex-end;
+      margin-bottom: 12px;
+    }
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .filters input, .filters select {
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.9rem;
+    }
+    .level-error { color: var(--err-text); font-weight: 600; }
+    .level-warning { color: #9a6700; font-weight: 600; }
+    details summary { cursor: pointer; }
+    pre {
+      margin: 8px 0 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.8rem;
+    }
   </style>
 </head>
 <body>
@@ -170,37 +217,90 @@
         WindowsAxon Hub
         <span id="count-badge" class="badge">0 online</span>
       </h1>
-      <div class="controls">
+    </header>
+
+    <div id="update-banner" class="warning" role="status"></div>
+
+    <nav class="tabs" role="tablist">
+      <button id="tab-nodes" class="tab" type="button" role="tab" aria-controls="panel-nodes" aria-selected="true">Nodes</button>
+      <button id="tab-logs" class="tab" type="button" role="tab" aria-controls="panel-logs" aria-selected="false">Node Logs</button>
+    </nav>
+
+    <section id="panel-nodes" role="tabpanel" aria-labelledby="tab-nodes">
+      <div class="toolbar controls">
         <label>
           <input id="auto-refresh" type="checkbox" checked />
           Auto-refresh (5s)
         </label>
         <button id="refresh-btn" type="button">Refresh</button>
       </div>
-    </header>
 
-    <div id="error-banner" class="error" role="alert"></div>
-    <div id="update-banner" class="warning" role="status"></div>
+      <div id="error-banner" class="error" role="alert"></div>
 
-    <div class="card">
-      <table>
-        <thead>
-          <tr>
-            <th>Node Name</th>
-            <th>Online Since</th>
-            <th>OS</th>
-          </tr>
-        </thead>
-        <tbody id="nodes-body">
-          <tr><td colspan="3" class="empty">Loading…</td></tr>
-        </tbody>
-      </table>
-    </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Node Name</th>
+              <th>Online Since</th>
+              <th>OS</th>
+            </tr>
+          </thead>
+          <tbody id="nodes-body">
+            <tr><td colspan="3" class="empty">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
 
-    <footer>
-      <span id="last-updated">Last updated: —</span>
-      <span>Endpoint: /api/nodes</span>
-    </footer>
+      <footer>
+        <span id="last-updated">Last updated: —</span>
+        <span>Endpoint: /api/nodes</span>
+      </footer>
+    </section>
+
+    <section id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+      <form id="log-filters" class="filters">
+        <input id="log-token" type="password" placeholder="Hub token" autocomplete="off" />
+        <select id="log-node"><option value="">All nodes</option></select>
+        <select id="log-kind">
+          <option value="">All kinds</option>
+          <option value="audit">audit</option>
+          <option value="chat">chat</option>
+          <option value="warning">warning</option>
+        </select>
+        <select id="log-level">
+          <option value="">All levels</option>
+          <option value="info">info</option>
+          <option value="warning">warning</option>
+          <option value="error">error</option>
+        </select>
+        <input id="log-text" type="search" placeholder="Search text" />
+        <label>From <input id="log-from" type="datetime-local" /></label>
+        <label>To <input id="log-to" type="datetime-local" /></label>
+        <button type="submit">Search</button>
+      </form>
+      <div id="log-error" class="error" role="alert"></div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Node</th>
+              <th>Kind</th>
+              <th>Level</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="logs-body">
+            <tr><td colspan="5" class="empty">Enter the hub token (if set) and select Search.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <footer>
+        <span id="log-count"></span>
+        <span>Endpoint: /api/logs</span>
+      </footer>
+    </section>
   </main>
 
   <script>
@@ -304,6 +404,139 @@
 
     refreshBtn.addEventListener("click", loadNodes);
     autoRefresh.addEventListener("change", updateTimer);
+
+    const logForm = document.getElementById("log-filters");
+    const logToken = document.getElementById("log-token");
+    const logNode = document.getElementById("log-node");
+    const logKind = document.getElementById("log-kind");
+    const logLevel = document.getElementById("log-level");
+    const logText = document.getElementById("log-text");
+    const logFrom = document.getElementById("log-from");
+    const logTo = document.getElementById("log-to");
+    const logError = document.getElementById("log-error");
+    const logsBody = document.getElementById("logs-body");
+    const logCount = document.getElementById("log-count");
+
+    logToken.value = sessionStorage.getItem("hubToken") ?? "";
+
+    function summarize(record) {
+      const d = record.data ?? {};
+      if (record.kind === "chat") {
+        const peer = d.peerNode ? ` (${d.peerNode})` : "";
+        return `${d.direction ?? ""}${peer} [${d.status ?? ""}] ${d.prompt ?? ""}`;
+      }
+      if (record.kind === "audit") {
+        return `${d.tool ?? ""} ${d.decision ?? d.status ?? ""}${d.error ? ` — ${d.error}` : ""}`;
+      }
+      return d.message ?? "";
+    }
+
+    function renderNodeOptions(nodes) {
+      const selected = logNode.value;
+      logNode.textContent = "";
+      logNode.appendChild(new Option("All nodes", ""));
+      for (const node of nodes) logNode.appendChild(new Option(node, node));
+      logNode.value = nodes.includes(selected) ? selected : "";
+    }
+
+    function renderLogs(records) {
+      logsBody.textContent = "";
+      if (records.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.className = "empty";
+        td.textContent = "No matching log records.";
+        tr.appendChild(td);
+        logsBody.appendChild(tr);
+        return;
+      }
+
+      for (const record of records) {
+        const tr = document.createElement("tr");
+        const time = formatUtc(record.time);
+        const cells = [time.text, record.node, record.kind, record.level];
+        for (const value of cells) {
+          const td = document.createElement("td");
+          td.textContent = value ?? "";
+          tr.appendChild(td);
+        }
+        tr.children[0].title = time.title;
+        tr.children[3].className = `level-${record.level}`;
+
+        const detailTd = document.createElement("td");
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = summarize(record).slice(0, 160);
+        const pre = document.createElement("pre");
+        pre.textContent = JSON.stringify(record.data, null, 2);
+        details.appendChild(summary);
+        details.appendChild(pre);
+        detailTd.appendChild(details);
+        tr.appendChild(detailTd);
+        logsBody.appendChild(tr);
+      }
+    }
+
+    async function loadLogs() {
+      sessionStorage.setItem("hubToken", logToken.value);
+      const params = new URLSearchParams();
+      if (logNode.value) params.set("node", logNode.value);
+      if (logKind.value) params.set("kind", logKind.value);
+      if (logLevel.value) params.set("level", logLevel.value);
+      if (logText.value.trim()) params.set("q", logText.value.trim());
+      // datetime-local values are local times; the API expects ISO 8601 with an offset.
+      if (logFrom.value) params.set("from", new Date(logFrom.value).toISOString());
+      if (logTo.value) params.set("to", new Date(logTo.value).toISOString());
+      const headers = logToken.value ? { Authorization: `Bearer ${logToken.value}` } : {};
+      try {
+        const res = await fetch(`/api/logs?${params}`, { cache: "no-store", headers });
+        if (res.status === 401) throw new Error("The hub token is missing or wrong.");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        logError.style.display = "none";
+        renderNodeOptions(Array.isArray(data.nodes) ? data.nodes : []);
+        renderLogs(Array.isArray(data.records) ? data.records : []);
+        logCount.textContent = `${data.count} records (newest first)`;
+      } catch (err) {
+        logError.textContent = `Failed to load logs: ${err.message}`;
+        logError.style.display = "block";
+      }
+    }
+
+    logForm.addEventListener("submit", event => {
+      event.preventDefault();
+      loadLogs();
+    });
+
+    const tabs = [
+      { tab: document.getElementById("tab-nodes"), panel: document.getElementById("panel-nodes"), hash: "" },
+      { tab: document.getElementById("tab-logs"), panel: document.getElementById("panel-logs"), hash: "#logs" },
+    ];
+    let logsShown = false;
+
+    function selectTab(hash) {
+      const active = tabs.find(t => t.hash === hash) ?? tabs[0];
+      for (const t of tabs) {
+        const selected = t === active;
+        t.tab.setAttribute("aria-selected", String(selected));
+        t.panel.hidden = !selected;
+      }
+      // Load the logs once on the first visit; later searches use the form.
+      if (active.hash === "#logs" && !logsShown) {
+        logsShown = true;
+        loadLogs();
+      }
+    }
+
+    for (const t of tabs) {
+      t.tab.addEventListener("click", () => {
+        history.replaceState(null, "", t.hash || location.pathname);
+        selectTab(t.hash);
+      });
+    }
+
+    selectTab(location.hash);
 
     loadNodes();
     updateTimer();

@@ -4,7 +4,8 @@ using WindowsAxon.Agent.Guard;
 namespace WindowsAxon.Agent.Audit;
 
 /// <summary>%LOCALAPPDATA%\WindowsAxon\logs\audit-YYYYMMDD.jsonl. One JSON object per line. No automatic delete.</summary>
-public sealed class JsonlAuditLog(string folder, bool enabled = true) : IAuditLog
+/// <param name="written">Receives each masked entry after it is written, for example to forward it to the hub.</param>
+public sealed class JsonlAuditLog(string folder, bool enabled = true, Action<AuditEntry>? written = null) : IAuditLog
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private readonly Lock _lock = new();
@@ -31,5 +32,7 @@ public sealed class JsonlAuditLog(string folder, bool enabled = true) : IAuditLo
             Directory.CreateDirectory(folder);
             File.AppendAllText(path, line);
         }
+
+        written?.Invoke(masked);
     }
 }

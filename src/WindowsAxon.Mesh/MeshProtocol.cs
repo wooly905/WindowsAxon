@@ -41,6 +41,8 @@ public static class MeshMessageTypes
     public const string Error = "error";
     public const string LaneAttach = "lane_attach";
     public const string LaneAttached = "lane_attached";
+    public const string LogBatch = "log_batch";
+    public const string LogAck = "log_ack";
 }
 
 /// <summary>Optional hub features announced in <see cref="RegisteredPayload.Features"/>.</summary>
@@ -48,6 +50,9 @@ public static class MeshHubFeatures
 {
     /// <summary>The hub relays binary stream chunks and accepts extra data-lane connections per node.</summary>
     public const string StreamLanes = "stream-lanes";
+
+    /// <summary>The hub stores node logs sent as <see cref="MeshMessageTypes.LogBatch"/>.</summary>
+    public const string CentralLogs = "central-logs";
 }
 
 public sealed record MeshEnvelope(string Type, JsonElement Payload)
@@ -152,3 +157,27 @@ public sealed record BroadcastPayload(string CallerNode,
                                       int HopCount);
 
 public sealed record ErrorPayload(string Code, string Message);
+
+/// <summary>Kinds of node log records sent to the hub.</summary>
+public static class HubLogKinds
+{
+    public const string Audit = "audit";
+    public const string Chat = "chat";
+    public const string Warning = "warning";
+}
+
+/// <summary>Severity levels of node log records sent to the hub.</summary>
+public static class HubLogLevels
+{
+    public const string Info = "info";
+    public const string Warning = "warning";
+    public const string Error = "error";
+}
+
+/// <param name="Seq">Increases by one per record within <see cref="LogBatchPayload.StreamId"/>.</param>
+public sealed record HubLogRecord(long Seq, DateTimeOffset Time, string Kind, string Level, JsonElement Data);
+
+/// <param name="StreamId">Identifies the node's spool. A new id resets the hub's duplicate check.</param>
+public sealed record LogBatchPayload(string StreamId, IReadOnlyList<HubLogRecord> Records);
+
+public sealed record LogAckPayload(string StreamId, long LastSeq);

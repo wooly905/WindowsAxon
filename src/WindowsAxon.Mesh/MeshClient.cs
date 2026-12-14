@@ -50,6 +50,7 @@ public sealed class MeshClient : IMeshNode
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _incomingRpcs = new();
     private readonly ConcurrentDictionary<string, TaskCompletionSource<StreamAcceptPayload>> _pendingStreamOpens = new();
     private readonly ConcurrentDictionary<string, MeshStream> _activeStreams = new();
+    private readonly HubLogForwarder? _hubLogs;
 
     // Extra hub connections that carry stream data, so large transfers use several TCP connections.
     private const int DataLaneCount = 8;
@@ -71,7 +72,8 @@ public sealed class MeshClient : IMeshNode
                       string? token,
                       Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> incomingHandler,
                       PeerCapabilities? capabilities = null,
-                      string? nodeId = null)
+                      string? nodeId = null,
+                      HubLogForwarder? hubLogs = null)
     {
         ArgumentNullException.ThrowIfNull(hubUri);
         ArgumentException.ThrowIfNullOrWhiteSpace(nodeName);
@@ -92,6 +94,7 @@ public sealed class MeshClient : IMeshNode
         }
 
         _incomingHandler = incomingHandler;
+        _hubLogs = hubLogs;
     }
 
     public string NodeId => _nodeId;
@@ -333,6 +336,7 @@ public sealed class MeshClient : IMeshNode
             }
 
             CancellationTokenSource? lanesCts = null;
+            CancellationTokenSource? logsCts = null;
             try
             {
                 await socket.ConnectAsync(_hubUri, cancellationToken);
@@ -384,6 +388,14 @@ public sealed class MeshClient : IMeshNode
                     }
                 }
 
+                if (_hubLogs is { } hubLogs
+                    && reg.Features?.Contains(MeshHubFeatures.CentralLogs, StringComparer.OrdinalIgnoreCase) == true)
+                {
+                    logsCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    var logsToken = logsCts.Token;
+                    _ = Task.Run(() => RunLogUploadAsync(hubLogs, channel, logsToken), logsToken);
+                }
+
                 await ReceiveLoopAsync(channel, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -401,6 +413,8 @@ public sealed class MeshClient : IMeshNode
                 // Lanes copied the token before this; cancelling first keeps their later checks valid.
                 lanesCts?.Cancel();
                 lanesCts?.Dispose();
+                logsCts?.Cancel();
+                logsCts?.Dispose();
                 _channel = null;
                 FailAllInFlight("Connection to mesh hub was lost.");
                 UpdatePeers([], []);
@@ -686,8 +700,32 @@ public sealed class MeshClient : IMeshNode
                         _ = Task.Run(() => HandleIncomingBroadcastAsync(broadcast, cancellationToken), cancellationToken);
                     }
                     break;
+
+                case MeshMessageTypes.LogAck:
+                    if (envelope.DeserializePayload<LogAckPayload>() is { StreamId.Length: > 0 } logAck)
+                    {
+                        _hubLogs?.Acknowledge(logAck.StreamId, logAck.LastSeq);
+                    }
+                    break;
             }
         }
+    }
+
+    private static async Task RunLogUploadAsync(HubLogForwarder hubLogs,
+                                                WebSocketJsonChannel channel,
+                                                CancellationToken cancellationToken)
+    {
+        try
+        {
+            await hubLogs.RunAsync(SendBatchAsync, cancellationToken);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException)
+        {
+            // The connection ended. Records stay in the spool, and the next connection uploads them.
+        }
+
+        Task SendBatchAsync(LogBatchPayload batch, CancellationToken ct) =>
+            channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.LogBatch, batch), ct);
     }
 
     private async Task HandleIncomingRpcAsync(WebSocketJsonChannel channel,

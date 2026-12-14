@@ -39,6 +39,20 @@ builder.Services.AddSingleton<MeshHubRouter>();
 builder.Services.AddSingleton<HubUpdateService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HubUpdateService>());
 
+if (builder.Configuration.GetValue("Hub:Logs:Enabled", true))
+{
+    var logsPath = builder.Configuration["Hub:Logs:Path"];
+
+    if (string.IsNullOrWhiteSpace(logsPath))
+    {
+        logsPath = Path.Combine(AppContext.BaseDirectory, "node-logs");
+    }
+
+    var retentionDays = builder.Configuration.GetValue("Hub:Logs:RetentionDays", 30);
+    builder.Services.AddSingleton(new HubLogStore(logsPath, retentionDays));
+    builder.Services.AddHostedService<HubLogRetentionService>();
+}
+
 var app = builder.Build();
 var configuredToken = app.Configuration["Hub:Token"];
 if (string.IsNullOrWhiteSpace(configuredToken))

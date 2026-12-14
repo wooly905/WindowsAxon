@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -38,6 +39,7 @@ internal static class HubEndpoints
                             osDescription = p.Capabilities.OsDescription,
                         }),
                     }));
+                    endpoints.MapGet("/api/logs", (HttpContext context) => GetLogs(context, configuredToken));
                 });
             });
 
@@ -85,6 +87,60 @@ internal static class HubEndpoints
         var actualBytes = Encoding.UTF8.GetBytes(authorizationHeader[prefix.Length..].Trim());
         var expectedBytes = Encoding.UTF8.GetBytes(expectedToken.Trim());
         return CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
+    }
+
+    private static IResult GetLogs(HttpContext context, string? configuredToken)
+    {
+        // Node logs hold chat text, so they need the hub token even though the node list does not.
+        if (!IsAuthorized(context.Request.Headers.Authorization.ToString(), configuredToken))
+        {
+            return Results.Unauthorized();
+        }
+
+        if (context.RequestServices.GetService<HubLogStore>() is not { } store)
+        {
+            return Results.NotFound(new { error = "Central logging is disabled on this hub." });
+        }
+
+        var query = context.Request.Query;
+
+        if (!TryParseTime(query["from"], out var from) || !TryParseTime(query["to"], out var to))
+        {
+            return Results.BadRequest(new { error = "from and to must be ISO 8601 date-times." });
+        }
+
+        var limit = int.TryParse(query["limit"], out var parsedLimit) ? parsedLimit : HubLogQuery.DefaultLimit;
+        var records = store.Query(new HubLogQuery(query["node"],
+                                                  query["kind"],
+                                                  query["level"],
+                                                  query["q"],
+                                                  from,
+                                                  to,
+                                                  limit));
+
+        return Results.Ok(new { nodes = store.Nodes(), count = records.Count, records });
+    }
+
+    private static bool TryParseTime(string? text, out DateTimeOffset? value)
+    {
+        value = null;
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+
+        if (!DateTimeOffset.TryParse(text,
+                                     CultureInfo.InvariantCulture,
+                                     DateTimeStyles.AssumeUniversal,
+                                     out var parsed))
+        {
+            return false;
+        }
+
+        value = parsed;
+
+        return true;
     }
 
     private static string LoadIndexHtml()

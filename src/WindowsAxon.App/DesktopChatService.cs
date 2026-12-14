@@ -90,7 +90,10 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     }
 
     private readonly string _settingsPath = settingsPath is null ? SettingsPath : Path.GetFullPath(settingsPath);
-    private readonly ChatHistoryLog _chatHistory = new(chatHistoryFolder is null ? ChatHistoryLog.DefaultFolder : Path.GetFullPath(chatHistoryFolder));
+    private readonly ChatHistoryLog _chatHistory = new(LogsFolder(chatHistoryFolder));
+    // Spools audit entries, chat exchanges, and warnings for the hub while the node runs in central server mode.
+    private readonly HubLogForwarder _hubLogs = new(Path.Combine(LogsFolder(chatHistoryFolder), "hub-outbox"));
+    private string? _lastMeshError;
     private readonly ArtifactStore _artifactStore = new(Path.Combine(DataFolder, "artifacts"));
     private readonly AsyncLocal<MeshCallContext?> _currentCallContext = new();
     private readonly ConcurrentDictionary<string, RemoteSessionEntry> _remoteSessions = new(StringComparer.OrdinalIgnoreCase);
@@ -165,7 +168,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
         LazyInitializer.EnsureInitialized(ref _p2pKnownPeers,
                                           () => new KnownNodeList(Path.Combine(Path.GetDirectoryName(_settingsPath)!,
                                                                                "known-peers.json"),
-                                                                  message => Notice?.Invoke(message)));
+                                                                  message => RaiseNotice(message)));
 
     public MeshConnectionState MeshState => _meshNode?.State ?? MeshConnectionState.Disconnected;
 
@@ -391,7 +394,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                                    msg => ToolStarted?.Invoke(msg, "")));
             }
             var mcpAgents = await AddMcpServersAsync(catalog, _toolSet, cancellationToken);
-            var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs")),
+            var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs"),
+                                                                written: ForwardAuditToHub),
                                               (tool, summary) =>
                                               {
                                                   _activeLocalTools?.Add(tool);
@@ -434,7 +438,7 @@ appTools,
                     _runner = new AgentRunner(await new AgentFactory(dependencies).CreateSessionAsync(cancellationToken),
                                               approvals,
                                               audit);
-                    Notice?.Invoke("Could not restore the previous conversation. A new conversation has started.");
+                    RaiseNotice("Could not restore the previous conversation. A new conversation has started.");
                 }
             }
         }
@@ -471,7 +475,7 @@ appTools,
             }
             else
             {
-                Notice?.Invoke($"MCP server '{server.Name}' was not started.");
+                RaiseNotice($"MCP server '{server.Name}' was not started.");
             }
         }
 
@@ -491,7 +495,7 @@ appTools,
                     var reason = timeout.IsCancellationRequested
                         ? $"no response in {McpConnectTimeout.TotalSeconds:0} seconds"
                         : ex.Message;
-                    Notice?.Invoke($"MCP server '{server.Name}' did not connect: {reason}");
+                    RaiseNotice($"MCP server '{server.Name}' did not connect: {reason}");
                 }
                 return null;
             }
@@ -505,7 +509,8 @@ appTools,
             toolSet.AddMcpServer(catalog, connection);
             if (connection.MissingTools.Count > 0)
             {
-                Notice?.Invoke($"MCP server '{server.Name}' does not have these tools: {string.Join(", ", connection.MissingTools)}.");
+                RaiseNotice($"MCP server '{server.Name}' does not have these tools: "
+                            + $"{string.Join(", ", connection.MissingTools)}.");
             }
             agents.Add(new SubAgentDefinition(server.Group,
                                               server.Description ?? $"tools of the {server.Name} MCP server",
@@ -892,7 +897,8 @@ appTools,
                                   mesh.EffectiveNodeName,
                                   token,
                                   HandleIncomingRemoteTaskAsync,
-                                  capabilities);
+                                  capabilities,
+                                  hubLogs: _hubLogs);
         }
         else
         {
@@ -955,6 +961,7 @@ appTools,
                 return;
             }
 
+            ForwardMeshStateToHub(state, message);
             MeshStateChanged?.Invoke(state, message);
         };
         _meshJobs = jobs;
@@ -1341,7 +1348,8 @@ appTools,
 
             // Before toolNames: skills that list MCP tools need them in the catalog.
             var mcpAgents = await AddMcpServersAsync(catalog, toolSet, cancellationToken);
-            var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs")),
+            var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs"),
+                                                                written: ForwardAuditToHub),
                                               (tool, summary) =>
                                               {
                                                   binding.CurrentTools?.Add(tool);
@@ -1441,19 +1449,64 @@ appTools,
     {
         try
         {
-            _chatHistory.Append(new ChatHistoryEntry(DateTimeOffset.Now,
-                                                     direction,
-                                                     EffectiveMeshNodeName,
-                                                     peerNode,
-                                                     prompt,
-                                                     response,
-                                                     status,
-                                                     steps,
-                                                     [.. tools]));
+            var masked = _chatHistory.Append(new ChatHistoryEntry(DateTimeOffset.Now,
+                                                                  direction,
+                                                                  EffectiveMeshNodeName,
+                                                                  peerNode,
+                                                                  prompt,
+                                                                  response,
+                                                                  status,
+                                                                  steps,
+                                                                  [.. tools]));
+            ForwardToHub(HubLogKinds.Chat,
+                         status == RunStatus.Failed ? HubLogLevels.Error : HubLogLevels.Info,
+                         masked);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // History logging must not break an active local or remote response.
+        }
+    }
+
+    private static string LogsFolder(string? chatHistoryFolder) =>
+        chatHistoryFolder is null ? ChatHistoryLog.DefaultFolder : Path.GetFullPath(chatHistoryFolder);
+
+    private void RaiseNotice(string message)
+    {
+        ForwardToHub(HubLogKinds.Warning, HubLogLevels.Warning, new { source = "app", message });
+        Notice?.Invoke(message);
+    }
+
+    private void ForwardAuditToHub(AuditEntry entry)
+    {
+        var level = entry.Success == false || entry.Error is not null ? HubLogLevels.Error : HubLogLevels.Info;
+        ForwardToHub(HubLogKinds.Audit, level, entry);
+    }
+
+    private void ForwardMeshStateToHub(MeshConnectionState state, string message)
+    {
+        // The client goes Connecting -> Error on every retry while the hub is down; forward each distinct error once.
+        if (state == MeshConnectionState.Connected)
+        {
+            _lastMeshError = null;
+
+            return;
+        }
+
+        if (state != MeshConnectionState.Error || string.Equals(_lastMeshError, message, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastMeshError = message;
+        ForwardToHub(HubLogKinds.Warning, HubLogLevels.Warning, new { source = "mesh", message });
+    }
+
+    private void ForwardToHub(string kind, string level, object data)
+    {
+        if (Settings.Chat.Mesh.EffectiveMode == MeshMode.CentralServer)
+        {
+            _hubLogs.Enqueue(kind, level, data);
         }
     }
 
@@ -1477,6 +1530,7 @@ appTools,
     {
         StopMesh();
         NewChat();
+        _hubLogs.Dispose();
     }
 
     private sealed class RemoteTaskBinding

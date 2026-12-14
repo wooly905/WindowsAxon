@@ -50,7 +50,8 @@ public sealed class ChatHistoryLog(string folder)
 
     public string PathFor(DateTimeOffset time) => Path.Combine(folder, $"chat-{time.ToLocalTime():yyyyMMdd}.jsonl");
 
-    public void Append(ChatHistoryEntry entry)
+    /// <summary>Writes the entry with card numbers masked and returns the masked entry.</summary>
+    public ChatHistoryEntry Append(ChatHistoryEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
 
@@ -67,6 +68,8 @@ public sealed class ChatHistoryLog(string folder)
             Directory.CreateDirectory(folder);
             File.AppendAllText(path, line);
         }
+
+        return masked;
     }
 
     public static bool IsExpired(DateTimeOffset time, DateTimeOffset now) => now - time > RetentionWindow;

@@ -4,8 +4,11 @@ using WindowsAxon.Mesh;
 
 namespace WindowsAxon.Hub;
 
-/// <summary>Routes registration, peer presence, legacy tasks, generic RPCs, binary streams, and broadcasts.</summary>
-public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
+/// <summary>
+/// Routes registration, peer presence, legacy tasks, generic RPCs, binary streams, and broadcasts.
+/// It also stores node logs.
+/// </summary>
+public sealed class MeshHubRouter(KnownNodeList? knownNodes = null, HubLogStore? logStore = null)
 {
     private const int MaxLanesPerNode = 8;
 
@@ -35,6 +38,10 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
 
     /// <summary>Every node that registered at least once, online or not.</summary>
     public IReadOnlyList<string> KnownNodes => _knownNodes.Names;
+
+    private IReadOnlyList<string> HubFeatures => logStore is null
+        ? [MeshHubFeatures.StreamLanes]
+        : [MeshHubFeatures.StreamLanes, MeshHubFeatures.CentralLogs];
 
     public async Task HandleConnectionAsync(WebSocket socket, CancellationToken cancellationToken)
     {
@@ -82,7 +89,7 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
                                                                                       OnlineNodes,
                                                                                       OnlinePeerInfos,
                                                                                       KnownNodes,
-                                                                                      [MeshHubFeatures.StreamLanes])),
+                                                                                      HubFeatures)),
                                             cancellationToken);
                 }
             }
@@ -295,7 +302,35 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null)
                     await HandleBroadcastAsync(sender, broadcast, cancellationToken);
                 }
                 break;
+
+            case MeshMessageTypes.LogBatch:
+                if (logStore is not null
+                    && envelope.DeserializePayload<LogBatchPayload>() is
+                       { StreamId.Length: > 0, Records: not null } logBatch)
+                {
+                    await HandleLogBatchAsync(sender, logBatch, cancellationToken);
+                }
+                break;
         }
+    }
+
+    private async Task HandleLogBatchAsync(ConnectedNode sender,
+                                           LogBatchPayload batch,
+                                           CancellationToken cancellationToken)
+    {
+        LogAckPayload ack;
+        try
+        {
+            // Store under the authenticated sender name, not a name from the payload.
+            ack = logStore!.Append(sender.Name, batch);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No acknowledgement: the node keeps the records and sends them again.
+            return;
+        }
+
+        await TrySendAsync(sender.Channel, MeshEnvelope.Create(MeshMessageTypes.LogAck, ack), cancellationToken);
     }
 
     private async Task HandleDispatchAsync(ConnectedNode caller, TaskDispatchPayload dispatch, CancellationToken cancellationToken)
