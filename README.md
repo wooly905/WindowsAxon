@@ -1,6 +1,6 @@
 # WindowsAxon
 
-WindowsAxon is a Windows 11 x64 desktop assistant built with WinUI 3 and .NET 10.
+WindowsAxon is a Windows 11 (x64 and ARM64) desktop assistant built with WinUI 3 and .NET 10.
 It uses an OpenAI-compatible model endpoint to turn plain-text requests into tool calls.
 It can read files, inspect Windows settings, and work with desktop apps and browsers.
 Skills provide reusable instructions, and MCP servers add external tools.
@@ -140,9 +140,10 @@ dotnet run --project src/WindowsAxon.Eval -- --config <settings.json>
 
 The CI workflow builds and tests each push and pull request to `main`. [Workflow](.github/workflows/ci.yml)
 The repository owner starts the CD workflow manually from `main` after CI passes. [Workflow](.github/workflows/cd.yml)
-The CD workflow publishes two self-contained Windows x64 executables to a GitHub release.
+The CD workflow publishes self-contained Windows executables to a GitHub release.
 
 - `WindowsAxon.App.win-x64.exe`
+- `WindowsAxon.App.win-arm64.exe`
 - `WindowsAxon.Hub.win-x64.exe`
 
 Each executable is a single file and has a matching `.sha256` checksum file.

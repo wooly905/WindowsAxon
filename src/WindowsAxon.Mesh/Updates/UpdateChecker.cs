@@ -1,13 +1,24 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace WindowsAxon.Mesh.Updates;
 
 /// <summary>Reads the latest published GitHub release and decides whether to offer it.</summary>
-public sealed class UpdateChecker(HttpClient http, string exeName = UpdateChecker.AppExeName)
+public sealed class UpdateChecker(HttpClient http, string? exeName = null)
 {
-    public const string AppExeName = "WindowsAxon.App.win-x64.exe";
+    public const string AppX64ExeName = "WindowsAxon.App.win-x64.exe";
+
+    public const string AppArm64ExeName = "WindowsAxon.App.win-arm64.exe";
 
     public const string HubExeName = "WindowsAxon.Hub.win-x64.exe";
+
+    public static string AppExeName => AppExeNameFor(RuntimeInformation.ProcessArchitecture);
+
+    public static string AppExeNameFor(Architecture architecture) => architecture switch
+    {
+        Architecture.Arm64 => AppArm64ExeName,
+        _ => AppX64ExeName,
+    };
 
     public static readonly Uri LatestReleaseUri = new("https://api.github.com/repos/wooly905/WindowsAxon/releases/latest");
 
@@ -25,7 +36,7 @@ public sealed class UpdateChecker(HttpClient http, string exeName = UpdateChecke
                 return null;
             }
 
-            return Parse(await response.Content.ReadAsStringAsync(cancellationToken), exeName);
+            return Parse(await response.Content.ReadAsStringAsync(cancellationToken), exeName ?? AppExeName);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -33,8 +44,9 @@ public sealed class UpdateChecker(HttpClient http, string exeName = UpdateChecke
         }
     }
 
-    public static ReleaseInfo? Parse(string json, string exeName = AppExeName)
+    public static ReleaseInfo? Parse(string json, string? exeName = null)
     {
+        exeName ??= AppExeName;
         try
         {
             using var document = JsonDocument.Parse(json);

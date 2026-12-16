@@ -4,8 +4,14 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'x64'">win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-arm64'">ARM64</PlatformTarget>
+    <PlatformTarget Condition="'$(RuntimeIdentifier)' == 'win-x64'">x64</PlatformTarget>
+    <!-- Playwright only ships a win-x64 Node driver on Windows; Windows ARM64 runs it under emulation. -->
     <PlaywrightPlatform>win-x64</PlaywrightPlatform>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <UseWinUI>true</UseWinUI>
@@ -40,7 +46,7 @@
   </Target>
   <!-- dotnet run: place the framework-dependent host beside the app. -->
   <Target Name="CopyScriptHost" AfterTargets="Build" Condition="'$(PublishSingleFile)' != 'true'">
-    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Build" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier)">
       <Output TaskParameter="TargetOutputs" ItemName="_ScriptHostTarget" />
     </MSBuild>
     <ItemGroup>
@@ -53,8 +59,8 @@
     <PropertyGroup>
       <_ScriptHostPublishDir>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)scripthost\'))</_ScriptHostPublishDir>
     </PropertyGroup>
-    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Restore" Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;PublishTrimmed=true;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
-    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=true;PublishSingleFile=true;PublishTrimmed=true;EnableCompressionInSingleFile=true;DebugType=none;PublishDir=$(_ScriptHostPublishDir)" />
+    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Restore" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishTrimmed=true;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishSingleFile=true;PublishTrimmed=true;EnableCompressionInSingleFile=true;DebugType=none;PublishDir=$(_ScriptHostPublishDir)" />
     <ItemGroup>
       <EmbeddedResource Include="$(_ScriptHostPublishDir)WindowsAxon.ScriptHost.exe" LogicalName="WindowsAxon.ScriptHost.exe" />
     </ItemGroup>

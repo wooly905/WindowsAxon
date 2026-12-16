@@ -57,7 +57,7 @@ jobs:
           "VERSION=$version" >> $env:GITHUB_ENV
           Write-Host "Version: $version"
 
-      - name: Publish single-file app
+      - name: Publish single-file app (win-x64)
         run: >-
           dotnet publish src/WindowsAxon.App/WindowsAxon.App.csproj
           -c Release -r win-x64 --self-contained true
@@ -66,7 +66,18 @@ jobs:
           -p:EnableMsixTooling=true
           -p:DebugType=none
           -p:BuildNumber=${{ env.BUILD_NUMBER }}
-          -o publish
+          -o publish-app-x64
+
+      - name: Publish single-file app (win-arm64)
+        run: >-
+          dotnet publish src/WindowsAxon.App/WindowsAxon.App.csproj
+          -c Release -r win-arm64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeAllContentForSelfExtract=true
+          -p:EnableMsixTooling=true
+          -p:DebugType=none
+          -p:BuildNumber=${{ env.BUILD_NUMBER }}
+          -o publish-app-arm64
 
       - name: Publish single-file hub
         run: >-
@@ -84,7 +95,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           $assets = @(
-            @{ Source = "publish/WindowsAxon.App.exe"; Target = "dist/WindowsAxon.App.win-x64.exe" }
+            @{ Source = "publish-app-x64/WindowsAxon.App.exe"; Target = "dist/WindowsAxon.App.win-x64.exe" }
+            @{ Source = "publish-app-arm64/WindowsAxon.App.exe"; Target = "dist/WindowsAxon.App.win-arm64.exe" }
             @{ Source = "publish-hub/WindowsAxon.Hub.exe"; Target = "dist/WindowsAxon.Hub.win-x64.exe" }
           )
           foreach ($asset in $assets) {
@@ -95,7 +107,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: WindowsAxon-${{ env.VERSION }}-win-x64
+          name: WindowsAxon-${{ env.VERSION }}
           path: dist/*
 
       # --generate-notes lists merged PRs only, so build the notes from every

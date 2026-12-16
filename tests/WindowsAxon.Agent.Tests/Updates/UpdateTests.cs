@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using WindowsAxon.App;
@@ -11,7 +12,9 @@ public sealed class UpdateTests : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"windowsaxon-update-{Guid.NewGuid():N}");
 
-    private static string ReleaseJson(string tag = "v0.1.7", string? exeName = "WindowsAxon.App.win-x64.exe", bool withSha = true)
+    private static string ReleaseJson(string tag = "v0.1.7") => ReleaseJson(tag, UpdateChecker.AppExeName);
+
+    private static string ReleaseJson(string tag, string? exeName, bool withSha = true)
     {
         var assets = new List<string>();
         if (exeName is not null)
@@ -43,12 +46,12 @@ public sealed class UpdateTests : IDisposable
 
         Assert.NotNull(release);
         Assert.Equal(new Version(0, 1, 7), release.Version);
-        Assert.Equal("WindowsAxon.App.win-x64.exe", release.ExeName);
-        Assert.Equal("https://example.com/WindowsAxon.App.win-x64.exe.sha256", release.Sha256Url.AbsoluteUri);
+        Assert.Equal(UpdateChecker.AppExeName, release.ExeName);
+        Assert.Equal($"https://example.com/{UpdateChecker.AppExeName}.sha256", release.Sha256Url.AbsoluteUri);
     }
 
     [Fact]
-    public void Parse_ignores_hub_exe_and_selects_app_exe()
+    public void Parse_ignores_hub_exe_and_selects_matching_app_exe()
     {
         var json = """
             {"tag_name":"v0.1.7","html_url":"https://github.com/wooly905/WindowsAxon/releases/tag/v0.1.7",
@@ -56,17 +59,27 @@ public sealed class UpdateTests : IDisposable
                {"name":"WindowsAxon.Hub.win-x64.exe","browser_download_url":"https://example.com/WindowsAxon.Hub.win-x64.exe"},
                {"name":"WindowsAxon.Hub.win-x64.exe.sha256","browser_download_url":"https://example.com/WindowsAxon.Hub.win-x64.exe.sha256"},
                {"name":"WindowsAxon.App.win-x64.exe","browser_download_url":"https://example.com/WindowsAxon.App.win-x64.exe"},
-               {"name":"WindowsAxon.App.win-x64.exe.sha256","browser_download_url":"https://example.com/WindowsAxon.App.win-x64.exe.sha256"}
+               {"name":"WindowsAxon.App.win-x64.exe.sha256","browser_download_url":"https://example.com/WindowsAxon.App.win-x64.exe.sha256"},
+               {"name":"WindowsAxon.App.win-arm64.exe","browser_download_url":"https://example.com/WindowsAxon.App.win-arm64.exe"},
+               {"name":"WindowsAxon.App.win-arm64.exe.sha256","browser_download_url":"https://example.com/WindowsAxon.App.win-arm64.exe.sha256"}
              ]}
             """;
 
         var release = UpdateChecker.Parse(json);
 
         Assert.NotNull(release);
-        Assert.Equal("WindowsAxon.App.win-x64.exe", release.ExeName);
-        Assert.Equal("WindowsAxon.Hub.win-x64.exe", UpdateChecker.Parse(json, UpdateChecker.HubExeName)!.ExeName);
-        Assert.Equal("https://example.com/WindowsAxon.App.win-x64.exe.sha256", release.Sha256Url.AbsoluteUri);
+        Assert.Equal(UpdateChecker.AppExeName, release.ExeName);
+        Assert.Equal(UpdateChecker.AppX64ExeName, UpdateChecker.Parse(json, UpdateChecker.AppX64ExeName)!.ExeName);
+        Assert.Equal(UpdateChecker.AppArm64ExeName, UpdateChecker.Parse(json, UpdateChecker.AppArm64ExeName)!.ExeName);
+        Assert.Equal(UpdateChecker.HubExeName, UpdateChecker.Parse(json, UpdateChecker.HubExeName)!.ExeName);
+        Assert.Equal($"https://example.com/{UpdateChecker.AppExeName}.sha256", release.Sha256Url.AbsoluteUri);
     }
+
+    [Theory]
+    [InlineData(Architecture.X64, UpdateChecker.AppX64ExeName)]
+    [InlineData(Architecture.Arm64, UpdateChecker.AppArm64ExeName)]
+    public void AppExeNameFor_selects_architecture_specific_asset(Architecture architecture, string expected) =>
+        Assert.Equal(expected, UpdateChecker.AppExeNameFor(architecture));
 
     [Theory]
     [InlineData("not-a-version", "WindowsAxon.App.win-x64.exe", true)]

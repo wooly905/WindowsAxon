@@ -43,3 +43,6 @@ jobs:
 
       - name: Test
         run: dotnet test --solution WindowsAxon.slnx -c Release --no-build
+
+      - name: Build App (win-arm64)
+        run: dotnet build src/WindowsAxon.App/WindowsAxon.App.csproj -c Release -r win-arm64 -p:BuildNumber=${{ github.run_number }}
