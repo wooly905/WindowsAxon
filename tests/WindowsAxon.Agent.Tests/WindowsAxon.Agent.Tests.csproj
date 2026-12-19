@@ -25,6 +25,7 @@
     <Using Include="Microsoft.Extensions.AI" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\WindowsAxon.App\AppInstance.cs" Link="Desktop\AppInstance.cs" />
     <Compile Include="..\..\src\WindowsAxon.App\DesktopChatService.cs" Link="Desktop\DesktopChatService.cs" />
     <Compile Include="..\..\src\WindowsAxon.App\WindowsSecretStore.cs" Link="Desktop\WindowsSecretStore.cs" />
     <Compile Include="..\..\src\WindowsAxon.App\WindowsAppTools.cs" Link="Desktop\WindowsAppTools.cs" />

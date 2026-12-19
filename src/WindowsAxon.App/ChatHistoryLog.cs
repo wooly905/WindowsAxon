@@ -44,9 +44,7 @@ public sealed class ChatHistoryLog(string folder)
 
     private readonly Lock _lock = new();
 
-    public static string DefaultFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                                       "WindowsAxon",
-                                                       "logs");
+    public static string DefaultFolder => Path.Combine(AppInstance.DataFolder, "logs");
 
     public string PathFor(DateTimeOffset time) => Path.Combine(folder, $"chat-{time.ToLocalTime():yyyyMMdd}.jsonl");
 

@@ -33,9 +33,7 @@ public sealed class ChatSnapshotFile(string path)
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                                     "WindowsAxon",
-                                                     "restore-chat.json");
+    public static string DefaultPath => Path.Combine(AppInstance.DataFolder, "restore-chat.json");
 
     public void Save(ChatSnapshot snapshot)
     {

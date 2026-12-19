@@ -34,8 +34,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
         WriteIndented = true,
         Converters = { new JsonStringEnumConverter() }
     };
-    private static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                                             "WindowsAxon");
+    private static readonly string DataFolder = AppInstance.DataFolder;
     private static readonly string? ConfigOverride = GetConfigOverride();
 
     public static string SettingsPath => ConfigOverride ?? Path.Combine(DataFolder, "settings.json");

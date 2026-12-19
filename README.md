@@ -148,3 +148,46 @@ The CD workflow publishes self-contained Windows executables to a GitHub release
 
 Each executable is a single file and has a matching `.sha256` checksum file.
 The release tag and executable file versions use the same build version. [Version settings](Directory.Build.props)
+
+## Test the network modes on one computer
+
+Each App normally runs as a single instance.
+Start it with `--instance <name>` to run more than one App on the same computer.
+A named instance keeps its settings, logs, and data in `%LOCALAPPDATA%\WindowsAxon\instances\<name>`.
+The name can have 1 to 32 letters, digits, `-`, or `_`.
+
+The scripts in [scripts/local-mesh](scripts/local-mesh) start a Hub and two App instances, `LocalA` and `LocalB`.
+They need PowerShell 7 and a Debug build of the solution.
+They also need a model that is configured in your own App settings.
+
+```powershell
+dotnet build WindowsAxon.slnx
+./scripts/local-mesh/Test-LocalMesh.ps1 -Mode CentralServer
+./scripts/local-mesh/Test-LocalMesh.ps1 -Mode PeerToPeer
+```
+
+`Test-LocalMesh.ps1` starts the instances, runs the tests, prints a PASS or FAIL table, and stops the instances.
+It types each prompt into the App with UI Automation, so do not use the mouse or keyboard while it runs.
+It checks these items in both directions:
+
+- One instance sends an `@<name>` request to the other instance and receives the reply.
+- One instance sends a file to the other instance with `mesh_send_file`. The SHA-256 of the received file must match.
+
+Add `-KeepRunning` to keep the instances open after the tests.
+
+To try the instances by hand, start them and stop them with these commands.
+
+```powershell
+./scripts/local-mesh/Start-LocalMesh.ps1 -Mode CentralServer
+./scripts/local-mesh/Stop-LocalMesh.ps1
+```
+
+In Central Server mode, the Hub listens on `ws://127.0.0.1:5250/ws` and serves its dashboard at `http://127.0.0.1:5251/`.
+The Hub keeps its data in `%TEMP%\WindowsAxon-localmesh\hub`.
+Add `-RemoveInstanceData` to `Stop-LocalMesh.ps1` to delete the instance folders and the Hub data. Otherwise, the logs stay for inspection.
+
+The scripts do not change your own settings or credentials.
+Each instance gets a copy of your `settings.json` with a new network section and no MCP servers.
+The scripts copy your model API keys to session-only credentials named `WindowsAxon-localmesh/...`.
+They also create a random Hub token and a random pair key. `Stop-LocalMesh.ps1` deletes these credentials.
+On the first Peer-to-Peer run, Windows Firewall can ask to allow `WindowsAxon.App.exe`. Allow it, or the instances cannot find each other.

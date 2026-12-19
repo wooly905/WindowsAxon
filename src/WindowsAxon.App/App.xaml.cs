@@ -17,7 +17,7 @@ public partial class App : Application
         // An update starts the new version with the restore argument before the old process exits.
         var restarting = Environment.GetCommandLineArgs()
             .Contains(ChatSnapshotFile.RestoreArgument, StringComparer.OrdinalIgnoreCase);
-        if (!SingleInstance.TryAcquire("WindowsAxon.App", restarting ? TimeSpan.FromSeconds(30) : TimeSpan.Zero))
+        if (!SingleInstance.TryAcquire(AppInstance.MutexName, restarting ? TimeSpan.FromSeconds(30) : TimeSpan.Zero))
         {
             ActivateRunningInstance();
             Exit();

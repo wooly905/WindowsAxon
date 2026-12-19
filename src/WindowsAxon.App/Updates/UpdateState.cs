@@ -6,9 +6,7 @@ namespace WindowsAxon.App.Updates;
 /// <summary>Stores the release version the user chose to skip and the automatic update choice.</summary>
 public sealed class UpdateState(string path)
 {
-    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                                                     "WindowsAxon",
-                                                     "update.json");
+    public static string DefaultPath => Path.Combine(AppInstance.DataFolder, "update.json");
 
     public string? LoadSkippedVersion() =>
         TryLoad("SkippedVersion", out var skipped) && skipped.ValueKind == JsonValueKind.String
