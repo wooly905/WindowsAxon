@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.PeerToPeer;
 
 namespace WindowsAxon.Agent.Tests.Mesh;
 

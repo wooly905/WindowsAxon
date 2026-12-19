@@ -1,7 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
-namespace WindowsAxon.Mesh;
+namespace WindowsAxon.Mesh.Central;
 
 /// <summary>JSON settings and helpers shared by the node log spool and the hub log store.</summary>
 public static class HubLogJson

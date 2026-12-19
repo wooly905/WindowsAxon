@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.PeerToPeer;
 
 namespace WindowsAxon.Agent.Tests.Mesh;
 

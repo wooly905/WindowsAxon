@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace WindowsAxon.Mesh;
+namespace WindowsAxon.Mesh.PeerToPeer;
 
 /// <summary>Mutually authenticated, AES-256-GCM encrypted JSON envelope channel over a TCP stream.</summary>
 internal sealed class EncryptedJsonChannel : IDisposable

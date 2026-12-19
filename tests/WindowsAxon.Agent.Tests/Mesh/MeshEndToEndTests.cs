@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.Central;
 
 namespace WindowsAxon.Agent.Tests.Mesh;
 
@@ -22,12 +23,12 @@ public sealed class MeshEndToEndTests
         var toolsObserved = new List<string>();
         TaskApprovalRequestPayload? observedApproval = null;
 
-        await using var clientA = new MeshClient(hub.WebSocketUri,
+        await using var clientA = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer A",
                                                  "secret-token",
                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "unused", 0)));
 
-        await using var clientB = new MeshClient(hub.WebSocketUri,
+        await using var clientB = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer B",
                                                  "secret-token",
                                                  async (task, ct) =>
@@ -79,12 +80,12 @@ public sealed class MeshEndToEndTests
         var targetStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var targetCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await using var clientA = new MeshClient(hub.WebSocketUri,
+        await using var clientA = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer A",
                                                  null,
                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
 
-        await using var clientB = new MeshClient(hub.WebSocketUri,
+        await using var clientB = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer B",
                                                  null,
                                                  async (_, ct) =>
@@ -129,14 +130,14 @@ public sealed class MeshEndToEndTests
     {
         await using var hub = await TestHubServer.StartAsync(token: null);
 
-        await using var first = new MeshClient(hub.WebSocketUri,
+        await using var first = new HubMeshNode(hub.WebSocketUri,
                                                "Computer A",
                                                null,
                                                (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
         first.Start();
         await WaitUntilAsync(() => first.State == MeshConnectionState.Connected);
 
-        await using var duplicate = new MeshClient(hub.WebSocketUri,
+        await using var duplicate = new HubMeshNode(hub.WebSocketUri,
                                                    "Computer A",
                                                    null,
                                                    (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
@@ -152,12 +153,12 @@ public sealed class MeshEndToEndTests
         await using var hub = await TestHubServer.StartAsync(token: null);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await using var clientA = new MeshClient(hub.WebSocketUri,
+        await using var clientA = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer A",
                                                  null,
                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
 
-        var clientB = new MeshClient(hub.WebSocketUri,
+        var clientB = new HubMeshNode(hub.WebSocketUri,
                                      "Computer B",
                                      null,
                                      async (_, ct) =>
@@ -194,12 +195,12 @@ public sealed class MeshEndToEndTests
         await using var hub = await TestHubServer.StartAsync(token: null);
         var received = new List<(string ConversationId, bool ForceNewRequest, string Prompt)>();
 
-        await using var clientA = new MeshClient(hub.WebSocketUri,
+        await using var clientA = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer A",
                                                  null,
                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
 
-        await using var clientB = new MeshClient(hub.WebSocketUri,
+        await using var clientB = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer B",
                                                  null,
                                                  (task, _) =>

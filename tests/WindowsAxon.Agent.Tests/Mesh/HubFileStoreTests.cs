@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.Central;
 
 namespace WindowsAxon.Agent.Tests.Mesh;
 

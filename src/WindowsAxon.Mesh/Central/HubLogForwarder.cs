@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 
-namespace WindowsAxon.Mesh;
+namespace WindowsAxon.Mesh.Central;
 
 /// <summary>
 /// Spools node log records to disk and uploads them to the hub in batches.

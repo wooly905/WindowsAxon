@@ -4,7 +4,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text.Json;
 
-namespace WindowsAxon.Mesh;
+namespace WindowsAxon.Mesh.PeerToPeer;
 
 public sealed record PeerMeshOptions
 {

@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.Central;
 
 namespace WindowsAxon.Agent.Tests.Mesh;
 
@@ -54,7 +55,7 @@ public sealed class CentralLogTests : IDisposable
                           HubLogLevels.Warning,
                           new { source = "app", message = "MCP server 'x' did not connect" });
 
-        await using var client = new MeshClient(new Uri($"ws://127.0.0.1:{hubUri.Port}/ws"),
+        await using var client = new HubMeshNode(new Uri($"ws://127.0.0.1:{hubUri.Port}/ws"),
                                                 "Workstation-01",
                                                 HubToken,
                                                 (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered,

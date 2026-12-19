@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using WindowsAxon.Agent.Settings;
+using WindowsAxon.App.MeshModes.Central;
+using WindowsAxon.App.MeshModes.PeerToPeer;
 using WindowsAxon.Mesh;
 
 namespace WindowsAxon.App;
@@ -152,80 +154,13 @@ public sealed partial class MainWindow
             Text = mesh.NodeName,
         };
 
-        // Peer-to-Peer controls
-        var pairKey = new PasswordBox
-        {
-            Header = "Pair key",
-            PasswordRevealMode = PasswordRevealMode.Peek,
-        };
-        var removePairKey = new CheckBox
-        {
-            Content = "Remove saved pair key",
-        };
-        removePairKey.Checked += (_, _) =>
-        {
-            pairKey.Password = "";
-            pairKey.IsEnabled = false;
-        };
-        removePairKey.Unchecked += (_, _) => pairKey.IsEnabled = true;
-
-        var p2pHint = new TextBlock
-        {
-            Text = "Computers on the same LAN with the same pair key discover each other automatically and communicate over an encrypted connection.",
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75,
-        };
-        var p2pPanel = new StackPanel { Spacing = 10 };
-        p2pPanel.Children.Add(pairKey);
-        p2pPanel.Children.Add(removePairKey);
-        p2pPanel.Children.Add(p2pHint);
-
-        // Central Server controls
-        var hubUrl = new TextBox
-        {
-            Header = "Hub URL",
-            PlaceholderText = "ws://192.168.1.10:5250/ws or wss://hub.example.com/ws",
-            Text = mesh.HubUrl,
-        };
-        var token = new PasswordBox
-        {
-            Header = "Hub token",
-            PasswordRevealMode = PasswordRevealMode.Hidden,
-        };
-        var removeToken = new CheckBox
-        {
-            Content = "Remove saved hub token",
-        };
-        removeToken.Checked += (_, _) =>
-        {
-            token.Password = "";
-            token.IsEnabled = false;
-        };
-        removeToken.Unchecked += (_, _) => token.IsEnabled = true;
-
-        var hubVersionText = new TextBlock
-        {
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.75,
-            Visibility = Visibility.Collapsed,
-        };
-
-        var hubPanel = new StackPanel { Spacing = 10 };
-        hubPanel.Children.Add(hubUrl);
-        hubPanel.Children.Add(token);
-        hubPanel.Children.Add(removeToken);
-        hubPanel.Children.Add(hubVersionText);
+        var p2pPanel = new PeerToPeerSettingsPanel();
+        var hubPanel = new CentralServerSettingsPanel(mesh.HubUrl);
 
         void RefreshSecretIndicators(MeshSettings current)
         {
-            pairKey.PlaceholderText = string.IsNullOrEmpty(current.PairKey)
-                ? "Enter the same pair key on every computer in this LAN"
-                : "Leave blank to keep saved pair key";
-            removePairKey.Visibility = string.IsNullOrEmpty(current.PairKey) ? Visibility.Collapsed : Visibility.Visible;
-            token.PlaceholderText = string.IsNullOrEmpty(current.Token)
-                ? "Optional"
-                : "Leave blank to keep saved token";
-            removeToken.Visibility = string.IsNullOrEmpty(current.Token) ? Visibility.Collapsed : Visibility.Visible;
+            p2pPanel.RefreshSecretIndicators(current);
+            hubPanel.RefreshSecretIndicators(current);
         }
 
         RefreshSecretIndicators(mesh);
@@ -272,7 +207,7 @@ public sealed partial class MainWindow
 
             if (!connected)
             {
-                hubVersionText.Visibility = Visibility.Collapsed;
+                hubPanel.HideHubVersion();
                 return;
             }
 
@@ -283,8 +218,7 @@ public sealed partial class MainWindow
                 return;
             }
 
-            hubVersionText.Text = $"Hub version: {version ?? "unknown"}";
-            hubVersionText.Visibility = Visibility.Visible;
+            hubPanel.ShowHubVersion(version);
         }
 
         _service.MeshStateChanged += OnStateChanged;
@@ -316,15 +250,13 @@ public sealed partial class MainWindow
                 var mode = SelectedMode();
                 _service.SaveMeshSettings(mode,
                                           nodeName.Text,
-                                          hubUrl.Text,
-                                          token.Password,
-                                          removeToken.IsChecked == true,
-                                          pairKey.Password,
-                                          removePairKey.IsChecked == true);
-                token.Password = "";
-                pairKey.Password = "";
-                removeToken.IsChecked = false;
-                removePairKey.IsChecked = false;
+                                          hubPanel.HubUrl,
+                                          hubPanel.Token,
+                                          hubPanel.RemoveToken,
+                                          p2pPanel.PairKey,
+                                          p2pPanel.RemovePairKey);
+                hubPanel.ClearSecrets();
+                p2pPanel.ClearSecrets();
                 RefreshSecretIndicators(_service.Settings.Chat.Mesh);
                 RefreshOnlinePeers(_service.OnlinePeers);
                 RefreshMeshStatus();
@@ -348,8 +280,8 @@ public sealed partial class MainWindow
                                     Cleanup: () =>
                                     {
                                         _service.MeshStateChanged -= OnStateChanged;
-                                        token.Password = "";
-                                        pairKey.Password = "";
+                                        hubPanel.ClearSecrets();
+                                        p2pPanel.ClearSecrets();
                                     });
     }
 }

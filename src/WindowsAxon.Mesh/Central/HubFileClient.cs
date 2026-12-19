@@ -3,7 +3,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace WindowsAxon.Mesh;
+namespace WindowsAxon.Mesh.Central;
 
 /// <summary>One file in the central Hub file store.</summary>
 public sealed record HubFileInfo(string Id,

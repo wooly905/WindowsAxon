@@ -2,28 +2,10 @@ using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json;
 
-namespace WindowsAxon.Mesh;
-
-public sealed record RemoteTaskResult(RemoteRunStatus Status, string Text, int Steps);
-
-public sealed record IncomingRemoteTask(string TaskId,
-                                        string CallerNode,
-                                        string Prompt,
-                                        string ConversationId,
-                                        bool ForceNewRequest,
-                                        Action<string> ReportToolStarted,
-                                        Func<TaskApprovalRequestPayload, CancellationToken, Task<RemoteApprovalAnswer>> RequestApprovalAsync);
-
-public enum MeshConnectionState
-{
-    Disconnected,
-    Connecting,
-    Connected,
-    Error,
-}
+namespace WindowsAxon.Mesh.Central;
 
 /// <summary>Persistent WebSocket client connecting a WindowsAxon node to WindowsAxon.Hub.</summary>
-public sealed class MeshClient : IMeshNode
+public sealed class HubMeshNode : IMeshNode
 {
     private static readonly TimeSpan[] ReconnectDelays =
     [
@@ -67,7 +49,7 @@ public sealed class MeshClient : IMeshNode
     private MeshConnectionState _state = MeshConnectionState.Disconnected;
     private string _statusMessage = "Disconnected";
 
-    public MeshClient(Uri hubUri,
+    public HubMeshNode(Uri hubUri,
                       string nodeName,
                       string? token,
                       Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> incomingHandler,

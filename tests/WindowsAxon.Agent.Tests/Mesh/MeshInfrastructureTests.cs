@@ -12,6 +12,8 @@ using Microsoft.Extensions.Logging;
 using WindowsAxon.App;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.Central;
+using WindowsAxon.Mesh.PeerToPeer;
 
 namespace WindowsAxon.Agent.Tests.Mesh;
 
@@ -196,13 +198,13 @@ public sealed class MeshInfrastructureTests : IDisposable
         Assert.Equal(MeshMessageTypes.Registered, legacyReg.Type);
         Assert.Contains("LegacyPC", legacyReg.DeserializePayload<RegisteredPayload>()!.Peers);
 
-        // Two modern MeshClient nodes connected to the same Hub.
-        await using var clientA = new MeshClient(hub.WebSocketUri,
+        // Two modern HubMeshNode nodes connected to the same Hub.
+        await using var clientA = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer A",
                                                  null,
                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)),
                                                  new PeerCapabilities([MeshServiceNames.AgentTask, MeshServiceNames.FileTransfer]));
-        await using var clientB = new MeshClient(hub.WebSocketUri,
+        await using var clientB = new HubMeshNode(hub.WebSocketUri,
                                                  "Computer B",
                                                  null,
                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)),
@@ -253,8 +255,8 @@ public sealed class MeshInfrastructureTests : IDisposable
         await using var hub = await TestHubServer.StartAsync();
         var ct = TestContext.Current.CancellationToken;
         var caps = new PeerCapabilities([MeshServiceNames.FileTransfer, MeshServiceNames.FileTransferSegments]);
-        await using var clientA = new MeshClient(hub.WebSocketUri, "Computer A", null, NoRemoteTask, caps);
-        await using var clientB = new MeshClient(hub.WebSocketUri, "Computer B", null, NoRemoteTask, caps);
+        await using var clientA = new HubMeshNode(hub.WebSocketUri, "Computer A", null, NoRemoteTask, caps);
+        await using var clientB = new HubMeshNode(hub.WebSocketUri, "Computer B", null, NoRemoteTask, caps);
         var filesA = new FileTransferService(clientA, Path.Combine(_tempDir, "seg-recv-a"));
         var filesB = new FileTransferService(clientB, Path.Combine(_tempDir, "seg-recv-b"));
         TaskCompletionSource<ReceivedFileInfo> receivedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -302,8 +304,8 @@ public sealed class MeshInfrastructureTests : IDisposable
         await using var hub = await TestHubServer.StartAsync();
         var ct = TestContext.Current.CancellationToken;
         var caps = new PeerCapabilities([MeshServiceNames.FileTransfer, MeshServiceNames.FileTransferSegments]);
-        await using var clientA = new MeshClient(hub.WebSocketUri, "Computer A", null, NoRemoteTask, caps);
-        await using var clientB = new MeshClient(hub.WebSocketUri, "Computer B", null, NoRemoteTask, caps);
+        await using var clientA = new HubMeshNode(hub.WebSocketUri, "Computer A", null, NoRemoteTask, caps);
+        await using var clientB = new HubMeshNode(hub.WebSocketUri, "Computer B", null, NoRemoteTask, caps);
         var filesA = new FileTransferService(clientA, Path.Combine(_tempDir, "rej-recv-a"));
         var filesB = new FileTransferService(clientB, Path.Combine(_tempDir, "rej-recv-b"));
         var failures = new List<FileReceiveFailure>();
@@ -406,14 +408,14 @@ public sealed class MeshInfrastructureTests : IDisposable
         var path = Path.Combine(_tempDir, "hub", "known-nodes.json");
         await using (var hub = await TestHubServer.StartAsync(new KnownNodeList(path)))
         {
-            await using var clientB = new MeshClient(hub.WebSocketUri,
+            await using var clientB = new HubMeshNode(hub.WebSocketUri,
                                                      "Computer B",
                                                      null,
                                                      (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
             clientB.Start();
             await WaitUntilAsync(() => clientB.State == MeshConnectionState.Connected);
 
-            var clientA = new MeshClient(hub.WebSocketUri,
+            var clientA = new HubMeshNode(hub.WebSocketUri,
                                          "Computer A",
                                          null,
                                          (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
@@ -426,7 +428,7 @@ public sealed class MeshInfrastructureTests : IDisposable
             Assert.Equal(["Computer A", "Computer B"], new KnownNodeList(path).Names);
 
             // Reconnecting restores Computer A to OnlinePeers without duplicating KnownPeers.
-            await using var clientAReconnect = new MeshClient(hub.WebSocketUri,
+            await using var clientAReconnect = new HubMeshNode(hub.WebSocketUri,
                                                               "Computer A",
                                                               null,
                                                               (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
@@ -437,7 +439,7 @@ public sealed class MeshInfrastructureTests : IDisposable
 
         // After Hub restarts, a new client still receives previously joined offline nodes.
         await using var restartedHub = await TestHubServer.StartAsync(new KnownNodeList(path));
-        await using var clientC = new MeshClient(restartedHub.WebSocketUri,
+        await using var clientC = new HubMeshNode(restartedHub.WebSocketUri,
                                                  "Computer C",
                                                  null,
                                                  (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));

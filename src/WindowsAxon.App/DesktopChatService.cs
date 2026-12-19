@@ -11,6 +11,9 @@ using WindowsAxon.Agent.Settings;
 using WindowsAxon.Agent.Skills;
 using WindowsAxon.Agent.SubAgents;
 using WindowsAxon.Agent.Tools;
+using WindowsAxon.App.MeshModes;
+using WindowsAxon.App.MeshModes.Central;
+using WindowsAxon.App.MeshModes.PeerToPeer;
 using WindowsAxon.Mesh;
 using WindowsAxon.Windows;
 
@@ -43,8 +46,6 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     private static readonly TimeSpan McpConnectTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan RemoteSessionIdleTimeout = TimeSpan.FromMinutes(30);
-    private static readonly HttpClient HubHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
-    private static readonly HttpClient HubFileHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>The names of every tool that a chat registers: the built-in tools and the listed tools of each MCP server.</summary>
     public IReadOnlySet<string> ToolNames =>
@@ -93,8 +94,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     private readonly string _settingsPath = settingsPath is null ? SettingsPath : Path.GetFullPath(settingsPath);
     private readonly ChatHistoryLog _chatHistory = new(LogsFolder(chatHistoryFolder));
-    // Spools audit entries, chat exchanges, and warnings for the hub while the node runs in central server mode.
-    private readonly HubLogForwarder _hubLogs = new(Path.Combine(LogsFolder(chatHistoryFolder), "hub-outbox"));
+    private readonly CentralServerProfile _centralServer = new(Path.Combine(LogsFolder(chatHistoryFolder), "hub-outbox"));
     private string? _lastMeshError;
     private readonly ArtifactStore _artifactStore = new(Path.Combine(DataFolder, "artifacts"));
     private readonly AsyncLocal<MeshCallContext?> _currentCallContext = new();
@@ -119,11 +119,11 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     private AgentRunner? _runner;
     private WindowsToolSet? _toolSet;
     private IMeshNode? _meshNode;
-    private KnownNodeList? _p2pKnownPeers;
+    private PeerToPeerProfile? _peerToPeer;
+    private IMeshModeProfile? _runningProfile;
     private MeshJobService? _meshJobs;
     private ArtifactService? _meshArtifacts;
     private FileTransferService? _meshFiles;
-    private HubFileClient? _hubFiles;
     private MeshOrchestrator? _meshOrchestrator;
 
     public event Action? EmergencyStopRequested;
@@ -160,18 +160,23 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     public IReadOnlyList<PeerInfo> OnlinePeerInfos => _meshNode?.PeerInfos ?? [];
 
     /// <summary>Every computer that joined the mesh at least once: the hub's list, or the local list in Peer-to-Peer mode.</summary>
-    public IReadOnlyList<string> KnownPeers => _meshNode is MeshClient client
-        ? client.KnownPeers
-        : Settings.Chat.Mesh.EffectiveMode == MeshMode.PeerToPeer ? P2pKnownPeers.Names : [];
+    public IReadOnlyList<string> KnownPeers => ModeProfile?.KnownPeers ?? [];
 
-    internal bool IsKnownPeerOnline(string peerName) =>
-        _meshNode is PeerMeshNode p2p && p2p.IsPeerOnline(peerName);
+    internal bool IsKnownPeerOnline(string peerName) => _runningProfile?.IsKnownPeerOnline(peerName) == true;
 
-    private KnownNodeList P2pKnownPeers =>
-        LazyInitializer.EnsureInitialized(ref _p2pKnownPeers,
-                                          () => new KnownNodeList(Path.Combine(Path.GetDirectoryName(_settingsPath)!,
-                                                                               "known-peers.json"),
-                                                                  message => RaiseNotice(message)));
+    private PeerToPeerProfile PeerToPeer =>
+        LazyInitializer.EnsureInitialized(ref _peerToPeer,
+                                          () => new PeerToPeerProfile(Path.Combine(Path.GetDirectoryName(_settingsPath)!,
+                                                                                   "known-peers.json"),
+                                                                      message => RaiseNotice(message)));
+
+    /// <summary>The mode-specific part of the mesh for the saved network mode; null when the mesh is disabled.</summary>
+    private IMeshModeProfile? ModeProfile => Settings.Chat.Mesh.EffectiveMode switch
+    {
+        MeshMode.CentralServer => _centralServer,
+        MeshMode.PeerToPeer => PeerToPeer,
+        _ => null,
+    };
 
     public MeshConnectionState MeshState => _meshNode?.State ?? MeshConnectionState.Disconnected;
 
@@ -180,40 +185,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     public string EffectiveMeshNodeName => _meshNode?.NodeName ?? Settings.Chat.Mesh.EffectiveNodeName;
 
     /// <summary>Reads the hub product version from its /version endpoint; returns null when the hub does not answer.</summary>
-    public async Task<string?> GetHubVersionAsync(CancellationToken cancellationToken = default)
-    {
-        if (!Uri.TryCreate(Settings.Chat.Mesh.HubUrl?.Trim(), UriKind.Absolute, out var hubUri))
-        {
-            return null;
-        }
-
-        var versionUri = new UriBuilder(hubUri)
-        {
-            Scheme = hubUri.Scheme == "wss" ? Uri.UriSchemeHttps : Uri.UriSchemeHttp,
-            Path = "/version",
-            Query = "",
-            Port = hubUri.Port,
-        }.Uri;
-
-        try
-        {
-            using var response = await HubHttp.GetAsync(versionUri, cancellationToken);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-
-            return json.RootElement.TryGetProperty("version", out var version) ? version.GetString() : null;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
-                                       or InvalidOperationException)
-        {
-            return null;
-        }
-    }
+    public Task<string?> GetHubVersionAsync(CancellationToken cancellationToken = default) =>
+        CentralServerProfile.GetHubVersionAsync(Settings.Chat.Mesh.HubUrl, cancellationToken);
 
     public void PruneExpiredArtifacts() => _artifactStore.PruneExpired();
 
@@ -433,10 +406,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                                    msg => ToolStarted?.Invoke(msg, "")));
             }
 
-            if (Settings.Chat.Mesh.EffectiveMode == MeshMode.CentralServer)
-            {
-                ToolRegistration.Add(catalog, new HubFileTools(() => _hubFiles, msg => ToolStarted?.Invoke(msg, "")));
-            }
+            ModeProfile?.RegisterTools(catalog, msg => ToolStarted?.Invoke(msg, ""));
+
             var mcpAgents = await AddMcpServersAsync(catalog, _toolSet, cancellationToken);
             var audit = new ToolStartAuditLog(new JsonlAuditLog(Path.Combine(DataFolder, "logs"),
                                                                 written: ForwardAuditToHub),
@@ -912,8 +883,8 @@ appTools,
     {
         StopMesh();
         var mesh = Settings.Chat.Mesh;
-        var mode = mesh.EffectiveMode;
-        if (mode == MeshMode.Disabled)
+        var profile = ModeProfile;
+        if (profile is null)
         {
             MeshStateChanged?.Invoke(MeshConnectionState.Disconnected, "Disabled");
             PeersChanged?.Invoke([]);
@@ -931,35 +902,7 @@ appTools,
                 MeshServiceNames.Jobs,
             ],
             OsDescription: Environment.OSVersion.VersionString);
-        IMeshNode node;
-        HubFileClient? hubFiles = null;
-        if (mode == MeshMode.CentralServer)
-        {
-            var token = !string.IsNullOrEmpty(mesh.Token) && mesh.Token.StartsWith(MeshSettings.CredentialPrefix, StringComparison.Ordinal)
-                ? secrets.Read(mesh.Token[MeshSettings.CredentialPrefix.Length..])
-                : null;
-            node = new MeshClient(new Uri(mesh.HubUrl.Trim()),
-                                  mesh.EffectiveNodeName,
-                                  token,
-                                  HandleIncomingRemoteTaskAsync,
-                                  capabilities,
-                                  hubLogs: _hubLogs);
-            hubFiles = new HubFileClient(HubFileHttp, new Uri(mesh.HubUrl.Trim()), token, mesh.EffectiveNodeName);
-        }
-        else
-        {
-            var pairKey = secrets.Read(mesh.PairKey![MeshSettings.CredentialPrefix.Length..]);
-            if (string.IsNullOrWhiteSpace(pairKey))
-            {
-                throw new InvalidOperationException("The saved pair key is empty. Open Network settings to re-enter it.");
-            }
-
-            node = new PeerMeshNode(mesh.EffectiveNodeName,
-                                    pairKey,
-                                    HandleIncomingRemoteTaskAsync,
-                                    capabilities: capabilities,
-                                    knownPeers: P2pKnownPeers);
-        }
+        var node = profile.CreateNode(mesh, secrets, HandleIncomingRemoteTaskAsync, capabilities);
 
         var jobs = new MeshJobService(node);
         var artifacts = new ArtifactService(node, _artifactStore);
@@ -1013,7 +956,7 @@ appTools,
         _meshJobs = jobs;
         _meshArtifacts = artifacts;
         _meshFiles = files;
-        _hubFiles = hubFiles;
+        _runningProfile = profile;
         _meshOrchestrator = orchestrator;
         _meshNode = node;
         node.Start();
@@ -1027,8 +970,9 @@ appTools,
         previousJobs?.Dispose();
         _meshArtifacts = null;
         _meshFiles = null;
-        _hubFiles = null;
         _meshOrchestrator = null;
+        _runningProfile?.Stop();
+        _runningProfile = null;
 
         var previous = Interlocked.Exchange(ref _meshNode, null);
         if (previous is not null)
@@ -1111,7 +1055,7 @@ appTools,
         {
             // Stop the old node first, so a late beacon from the old pair key cannot add a peer back.
             StopMesh();
-            P2pKnownPeers.Clear();
+            PeerToPeer.ClearKnownPeers();
         }
 
         if (previous.IsEnabled != updatedMesh.IsEnabled)
@@ -1394,19 +1338,15 @@ appTools,
                                                    }));
             }
 
-            if (Settings.Chat.Mesh.EffectiveMode == MeshMode.CentralServer)
-            {
-                void ReportHubFileTool(string tool)
-                {
-                    if (binding.CurrentTask is { } activeTask)
-                    {
-                        activeTask.ReportToolStarted(tool);
-                        RemoteToolStarted?.Invoke(activeTask.CallerNode, tool, "");
-                    }
-                }
-
-                ToolRegistration.Add(catalog, new HubFileTools(() => _hubFiles, ReportHubFileTool));
-            }
+            ModeProfile?.RegisterTools(catalog,
+                                       tool =>
+                                       {
+                                           if (binding.CurrentTask is { } activeTask)
+                                           {
+                                               activeTask.ReportToolStarted(tool);
+                                               RemoteToolStarted?.Invoke(activeTask.CallerNode, tool, "");
+                                           }
+                                       });
 
             // Before toolNames: skills that list MCP tools need them in the catalog.
             var mcpAgents = await AddMcpServersAsync(catalog, toolSet, cancellationToken);
@@ -1564,13 +1504,7 @@ appTools,
         ForwardToHub(HubLogKinds.Warning, HubLogLevels.Warning, new { source = "mesh", message });
     }
 
-    private void ForwardToHub(string kind, string level, object data)
-    {
-        if (Settings.Chat.Mesh.EffectiveMode == MeshMode.CentralServer)
-        {
-            _hubLogs.Enqueue(kind, level, data);
-        }
-    }
+    private void ForwardToHub(string kind, string level, object data) => ModeProfile?.ForwardLog(kind, level, data);
 
     private static RunStatus MapRunStatus(RemoteRunStatus status) => status switch
     {
@@ -1592,7 +1526,7 @@ appTools,
     {
         StopMesh();
         NewChat();
-        _hubLogs.Dispose();
+        _centralServer.Dispose();
     }
 
     private sealed class RemoteTaskBinding

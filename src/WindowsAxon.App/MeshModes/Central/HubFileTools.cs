@@ -1,7 +1,8 @@
 using WindowsAxon.Agent.Tools;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.Central;
 
-namespace WindowsAxon.App;
+namespace WindowsAxon.App.MeshModes.Central;
 
 /// <summary>Agent tools for the central Hub file store. The App registers them only in Central Server mode.</summary>
 internal sealed class HubFileTools(Func<HubFileClient?> getClient, Action<string> reportProgress)

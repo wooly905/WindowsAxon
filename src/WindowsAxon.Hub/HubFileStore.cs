@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text.Json;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.Central;
 
 namespace WindowsAxon.Hub;
 

@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace WindowsAxon.Mesh;
+namespace WindowsAxon.Mesh.PeerToPeer;
 
 /// <summary>Derives domain-separated discovery and session keys from a shared P2P pair key.</summary>
 internal sealed class PairKeyCrypto : IDisposable
