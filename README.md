@@ -156,14 +156,14 @@ Start it with `--instance <name>` to run more than one App on the same computer.
 A named instance keeps its settings, logs, and data in `%LOCALAPPDATA%\WindowsAxon\instances\<name>`.
 The name can have 1 to 32 letters, digits, `-`, or `_`.
 
-The scripts in [scripts/local-mesh](scripts/local-mesh) start a Hub and two App instances, `LocalA` and `LocalB`.
+The scripts in [tests/local-mesh](tests/local-mesh) start a Hub and two App instances, `LocalA` and `LocalB`.
 They need PowerShell 7 and a Debug build of the solution.
 They also need a model that is configured in your own App settings.
 
 ```powershell
 dotnet build WindowsAxon.slnx
-./scripts/local-mesh/Test-LocalMesh.ps1 -Mode CentralServer
-./scripts/local-mesh/Test-LocalMesh.ps1 -Mode PeerToPeer
+./tests/local-mesh/Test-LocalMesh.ps1 -Mode CentralServer
+./tests/local-mesh/Test-LocalMesh.ps1 -Mode PeerToPeer
 ```
 
 `Test-LocalMesh.ps1` starts the instances, runs the tests, prints a PASS or FAIL table, and stops the instances.
@@ -178,8 +178,8 @@ Add `-KeepRunning` to keep the instances open after the tests.
 To try the instances by hand, start them and stop them with these commands.
 
 ```powershell
-./scripts/local-mesh/Start-LocalMesh.ps1 -Mode CentralServer
-./scripts/local-mesh/Stop-LocalMesh.ps1
+./tests/local-mesh/Start-LocalMesh.ps1 -Mode CentralServer
+./tests/local-mesh/Stop-LocalMesh.ps1
 ```
 
 In Central Server mode, the Hub listens on `ws://127.0.0.1:5250/ws` and serves its dashboard at `http://127.0.0.1:5251/`.
