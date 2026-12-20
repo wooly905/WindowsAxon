@@ -9,6 +9,15 @@ public enum MeshMode
     PeerToPeer,
 }
 
+public sealed record MeshConsensusSettings
+{
+    public string ClusterId { get; init; } = "";
+
+    public string VoterId { get; init; } = "";
+
+    public IList<string> Voters { get; init; } = [];
+}
+
 public sealed record MeshSettings
 {
     public const string CredentialPrefix = "credential:";
@@ -31,6 +40,9 @@ public sealed record MeshSettings
 
     /// <summary>Peer-to-peer pair key credential reference in Windows Credential Manager (credential:WindowsAxon/mesh/...).</summary>
     public string? PairKey { get; init; }
+
+    /// <summary>Fixed Raft membership for P2P replicated results. Null disables consensus.</summary>
+    public MeshConsensusSettings? Consensus { get; init; }
 
     [JsonIgnore]
     public MeshMode EffectiveMode => Mode ?? (Enabled ? MeshMode.CentralServer : MeshMode.Disabled);
@@ -67,6 +79,20 @@ public sealed record MeshSettings
         if (EffectiveMode == MeshMode.PeerToPeer && string.IsNullOrWhiteSpace(PairKey))
         {
             throw new ArgumentException("Enter a pair key to enable peer-to-peer mode.");
+        }
+
+        if (Consensus is not null)
+        {
+            if (EffectiveMode != MeshMode.PeerToPeer
+                || string.IsNullOrWhiteSpace(Consensus.ClusterId)
+                || string.IsNullOrWhiteSpace(Consensus.VoterId)
+                || Consensus.Voters.Count == 0
+                || Consensus.Voters.Any(string.IsNullOrWhiteSpace)
+                || Consensus.Voters.Distinct(StringComparer.Ordinal).Count() != Consensus.Voters.Count
+                || !Consensus.Voters.Contains(Consensus.VoterId, StringComparer.Ordinal))
+            {
+                throw new ArgumentException("Consensus requires a cluster ID and a fixed voter list containing this voter ID.");
+            }
         }
     }
 }

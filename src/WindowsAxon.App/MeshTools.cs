@@ -1,6 +1,7 @@
 using System.Text.Json;
 using WindowsAxon.Agent.Tools;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.PeerToPeer.Consensus;
 
 namespace WindowsAxon.App;
 
@@ -9,10 +10,40 @@ internal sealed class MeshTools(Func<IMeshNode?> getNode,
                                 Func<FileTransferService?> getFiles,
                                 Func<ArtifactService?> getArtifacts,
                                 Func<MeshOrchestrator?> getOrchestrator,
+                                Func<RaftService?> getConsensus,
                                 Func<string> getSelfName,
                                 Func<MeshCallContext?> getCallContext,
                                 Action<string> reportProgress)
 {
+    [Tool("result_publish_latest",
+          "utilities",
+          "Publish a JSON result as the latest replicated result in the P2P consensus cluster. Retry the same value if the outcome is unknown.",
+          RiskLevel.Change,
+          timeoutSeconds: 10,
+          outbound: true)]
+    public async Task<object> PublishLatestAsync(string resultJson, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resultJson);
+
+        var consensus = getConsensus() ?? throw new InvalidOperationException("P2P consensus is not configured.");
+        using var document = JsonDocument.Parse(resultJson);
+
+        return await consensus.PublishAsync(document.RootElement, cancellationToken);
+    }
+
+    [Tool("result_get_latest",
+          "utilities",
+          "Read the latest committed JSON result from the P2P consensus cluster.",
+          RiskLevel.Read,
+          timeoutSeconds: 10,
+          outbound: true)]
+    public async Task<object?> GetLatestAsync(CancellationToken cancellationToken = default)
+    {
+        var consensus = getConsensus() ?? throw new InvalidOperationException("P2P consensus is not configured.");
+
+        return await consensus.GetLatestAsync(cancellationToken);
+    }
+
     [Tool("mesh_list_peers",
           "utilities",
           "List online WindowsAxon computers on the mesh network along with their supported capabilities and services.",

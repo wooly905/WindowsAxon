@@ -1,7 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using WindowsAxon.Windows;
+using WindowsAxon.WindowsTools;
 
 namespace WindowsAxon.Agent.Tests.Tools;
 

@@ -4,9 +4,9 @@
     <Project Path="src/WindowsAxon.App/WindowsAxon.App.csproj" />
     <Project Path="src/WindowsAxon.Hub/WindowsAxon.Hub.csproj" />
     <Project Path="src/WindowsAxon.Mesh/WindowsAxon.Mesh.csproj" />
-    <Project Path="src/WindowsAxon.Windows/WindowsAxon.Windows.csproj" />
-    <Project Path="src/WindowsAxon.Eval/WindowsAxon.Eval.csproj" />
-    <Project Path="src/WindowsAxon.ScriptHost/WindowsAxon.ScriptHost.csproj" />
+    <Project Path="src/WindowsAxon.Updates/WindowsAxon.Updates.csproj" />
+    <Project Path="src/WindowsAxon.WindowsTools/WindowsAxon.WindowsTools.csproj" />
+    <Project Path="src/WindowsAxon.ElevatedScriptHost/WindowsAxon.ElevatedScriptHost.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WindowsAxon.Agent.Tests/WindowsAxon.Agent.Tests.csproj" />

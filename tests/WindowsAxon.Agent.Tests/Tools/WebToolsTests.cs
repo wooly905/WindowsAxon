@@ -5,7 +5,7 @@ using WindowsAxon.Agent.Guard;
 using WindowsAxon.Agent.Selection;
 using WindowsAxon.Agent.Tests.Fakes;
 using WindowsAxon.Agent.Tools;
-using WindowsAxon.Windows;
+using WindowsAxon.WindowsTools;
 using Microsoft.Playwright;
 using NSubstitute;
 

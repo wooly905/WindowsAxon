@@ -4,7 +4,7 @@ using System.Text;
 using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Settings;
 using WindowsAxon.Agent.Tools;
-using WindowsAxon.Windows;
+using WindowsAxon.WindowsTools;
 
 namespace WindowsAxon.Agent.Tests.Tools;
 

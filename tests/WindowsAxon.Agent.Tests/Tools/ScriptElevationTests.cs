@@ -4,15 +4,15 @@ using System.Text.Json;
 using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Tests.Fakes;
 using WindowsAxon.Agent.Tools;
-using WindowsAxon.ScriptHost;
-using WindowsAxon.Windows;
+using WindowsAxon.ElevatedScriptHost;
+using WindowsAxon.WindowsTools;
 using NSubstitute;
 
 namespace WindowsAxon.Agent.Tests.Tools;
 
 public sealed class ScriptElevationTests : IDisposable
 {
-    private const string FakeHost = @"C:\fake\WindowsAxon.ScriptHost.exe";
+    private const string FakeHost = @"C:\fake\WindowsAxon.ElevatedScriptHost.exe";
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(),
                                                    "windowsaxon-elevation-test-" + Guid.NewGuid().ToString("N"));
@@ -266,7 +266,7 @@ public sealed class ScriptElevationTests : IDisposable
     {
         Assert.Contains("level=\"asInvoker\"", File.ReadAllText(RepoPaths.File("src/WindowsAxon.App/app.manifest")));
         Assert.Contains("level=\"requireAdministrator\"",
-                        File.ReadAllText(RepoPaths.File("src/WindowsAxon.ScriptHost/app.manifest")));
+                        File.ReadAllText(RepoPaths.File("src/WindowsAxon.ElevatedScriptHost/app.manifest")));
     }
 
     [Fact]

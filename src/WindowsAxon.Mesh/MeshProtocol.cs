@@ -18,11 +18,8 @@ public enum RemoteApprovalAnswer
     AllowForConversation,
 }
 
-public static class MeshMessageTypes
+public static partial class MeshMessageTypes
 {
-    public const string Register = "register";
-    public const string Registered = "registered";
-    public const string PeersUpdated = "peers_updated";
     public const string TaskDispatch = "task_dispatch";
     public const string TaskToolStarted = "task_tool_started";
     public const string TaskApprovalRequest = "task_approval_request";
@@ -38,21 +35,6 @@ public static class MeshMessageTypes
     public const string StreamChunk = "stream_chunk";
     public const string StreamClose = "stream_close";
     public const string Broadcast = "broadcast";
-    public const string Error = "error";
-    public const string LaneAttach = "lane_attach";
-    public const string LaneAttached = "lane_attached";
-    public const string LogBatch = "log_batch";
-    public const string LogAck = "log_ack";
-}
-
-/// <summary>Optional hub features announced in <see cref="RegisteredPayload.Features"/>.</summary>
-public static class MeshHubFeatures
-{
-    /// <summary>The hub relays binary stream chunks and accepts extra data-lane connections per node.</summary>
-    public const string StreamLanes = "stream-lanes";
-
-    /// <summary>The hub stores node logs sent as <see cref="MeshMessageTypes.LogBatch"/>.</summary>
-    public const string CentralLogs = "central-logs";
 }
 
 public sealed record MeshEnvelope(string Type, JsonElement Payload)
@@ -71,25 +53,6 @@ public sealed record MeshEnvelope(string Type, JsonElement Payload)
 
     public T? DeserializePayload<T>() => Payload.Deserialize<T>(JsonOptions);
 }
-
-public sealed record RegisterPayload(string NodeName,
-                                     string? NodeId = null,
-                                     PeerCapabilities? Capabilities = null);
-
-/// <param name="KnownNodes">Every node that joined the hub at least once, online or not.</param>
-public sealed record RegisteredPayload(string NodeName,
-                                       IReadOnlyList<string> Peers,
-                                       IReadOnlyList<PeerInfo>? PeerInfos = null,
-                                       IReadOnlyList<string>? KnownNodes = null,
-                                       IReadOnlyList<string>? Features = null);
-
-/// <summary>First message on an extra data-lane connection of an already registered node.</summary>
-public sealed record LaneAttachPayload(string NodeName, string NodeId, int Lane);
-
-/// <param name="KnownNodes">Every node that joined the hub at least once, online or not.</param>
-public sealed record PeersUpdatedPayload(IReadOnlyList<string> Peers,
-                                         IReadOnlyList<PeerInfo>? PeerInfos = null,
-                                         IReadOnlyList<string>? KnownNodes = null);
 
 public sealed record TaskDispatchPayload(string TaskId,
                                          string CallerNode,
@@ -155,29 +118,3 @@ public sealed record BroadcastPayload(string CallerNode,
                                       JsonElement Payload,
                                       string TraceId,
                                       int HopCount);
-
-public sealed record ErrorPayload(string Code, string Message);
-
-/// <summary>Kinds of node log records sent to the hub.</summary>
-public static class HubLogKinds
-{
-    public const string Audit = "audit";
-    public const string Chat = "chat";
-    public const string Warning = "warning";
-}
-
-/// <summary>Severity levels of node log records sent to the hub.</summary>
-public static class HubLogLevels
-{
-    public const string Info = "info";
-    public const string Warning = "warning";
-    public const string Error = "error";
-}
-
-/// <param name="Seq">Increases by one per record within <see cref="LogBatchPayload.StreamId"/>.</param>
-public sealed record HubLogRecord(long Seq, DateTimeOffset Time, string Kind, string Level, JsonElement Data);
-
-/// <param name="StreamId">Identifies the node's spool. A new id resets the hub's duplicate check.</param>
-public sealed record LogBatchPayload(string StreamId, IReadOnlyList<HubLogRecord> Records);
-
-public sealed record LogAckPayload(string StreamId, long LastSeq);

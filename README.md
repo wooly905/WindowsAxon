@@ -34,18 +34,43 @@ flowchart LR
     Guard --> Windows["Windows tools"]
     Guard --> MCP["MCP tools"]
     Guard --> Mesh["Mesh tools"]
-    Windows --> ScriptHost["Script Host for elevation"]
+    Windows --> ElevatedScriptHost["Elevated Script Host"]
 ```
 
 | Project | Responsibility |
 | --- | --- |
 | [WindowsAxon.App](src/WindowsAxon.App) | Hosts the chat UI and builds sessions from the configured model, tools, skills, and network mode. |
 | [WindowsAxon.Agent](src/WindowsAxon.Agent) | Runs the agent loop and manages tool selection, approval, audit logs, and model protocols. |
-| [WindowsAxon.Windows](src/WindowsAxon.Windows) | Implements tools for Windows, file access, desktop controls, browsers, and scripts. |
-| [WindowsAxon.ScriptHost](src/WindowsAxon.ScriptHost) | Runs approved scripts that need administrator rights in a separate process. |
-| [WindowsAxon.Mesh](src/WindowsAxon.Mesh) | Handles peer discovery, task dispatch, parallel work, MapReduce, file transfer, artifacts, node log upload, and update checks. |
+| [WindowsAxon.WindowsTools](src/WindowsAxon.WindowsTools) | Implements tools for Windows, file access, desktop controls, browsers, and scripts. |
+| [WindowsAxon.ElevatedScriptHost](src/WindowsAxon.ElevatedScriptHost) | Runs approved scripts that need administrator rights in a separate process. |
+| [WindowsAxon.Mesh](src/WindowsAxon.Mesh) | Handles peer discovery, task dispatch, parallel work, MapReduce, file transfer, artifacts, and node log upload. |
+| [WindowsAxon.Updates](src/WindowsAxon.Updates) | Checks releases and installs verified updates for the App and Hub. |
 | [WindowsAxon.Hub](src/WindowsAxon.Hub) | Relays WebSocket messages in Central Server mode, stores node logs and shared files, and serves the node dashboard. |
-| [WindowsAxon.Eval](src/WindowsAxon.Eval) | Runs agent evaluation cases with a configured model and simulated tools. |
+
+### Tool groups
+
+The table counts tools registered in `ToolCatalog` for each network mode. The default `Groups` mode sends base tools and tools activated by a group or skill to the model.
+
+| Group | Standalone | Peer-to-Peer | Central Server | Tool names |
+| --- | ---: | ---: | ---: | --- |
+| `apps` | 9 | 9 | 9 | `app_find`, `app_launch`, `app_list`, `app_refresh_index`, `windows_update_history`, `windows_update_install`, `windows_update_search`, `winget_install`, `winget_search` |
+| `browser` | 12 | 12 | 12 | `browser_back`, `browser_click`, `browser_close`, `browser_find`, `browser_open`, `browser_press`, `browser_read`, `browser_scroll`, `browser_snapshot`, `browser_tab_select`, `browser_tabs`, `browser_type` |
+| `desktop_ui` | 15 | 15 | 15 | `paint_add_text`, `paint_draw_free`, `paint_draw_shape`, `paint_new_canvas`, `paint_save`, `ui_click`, `ui_close_window`, `ui_drag`, `ui_focus_window`, `ui_list_windows`, `ui_press_keys`, `ui_read_text`, `ui_screenshot`, `ui_snapshot`, `ui_type` |
+| `devices` | 5 | 5 | 5 | `brightness_set`, `power_plan_list`, `power_plan_set`, `volume_get`, `volume_set` |
+| `eventlog` | 2 | 2 | 2 | `eventlog_list_logs`, `eventlog_query` |
+| `files` | 9 | 12 | 16 | `acl_get`, `acl_set`, `fs_copy`, `fs_create_dir`, `fs_delete`, `fs_find_files`, `fs_list_dir`, `fs_move`, `fs_read_text`<br>Mesh: `mesh_artifact_fetch`, `mesh_artifact_publish`, `mesh_send_file`<br>Central Server: `hub_file_delete`, `hub_file_download`, `hub_file_list`, `hub_file_upload` |
+| `network` | 4 | 4 | 4 | `net_dns_lookup`, `net_get_config`, `net_ping`, `net_test_port` |
+| `personalize` | 6 | 6 | 6 | `theme_apply`, `theme_get`, `theme_list`, `theme_set_mode`, `wallpaper_get`, `wallpaper_set` |
+| `printers` | 5 | 5 | 5 | `print_job_cancel`, `print_queue_list`, `printer_list`, `printer_print_test_page`, `printer_set_default` |
+| `registry` | 3 | 3 | 3 | `registry_delete_value`, `registry_read`, `registry_set_value` |
+| `scripts` | 4 | 4 | 4 | `python_ensure`, `python_install_package`, `script_create`, `script_run` |
+| `settings` | 3 | 3 | 3 | `admin_tool_open`, `control_panel_open`, `settings_open` |
+| `system` | 6 | 6 | 6 | `disk_get_usage`, `process_list`, `process_stop`, `service_list`, `system_get_info`, `system_get_performance` |
+| `utilities` | 5 | 11 | 11 | `calc_evaluate`, `clipboard_get`, `clipboard_set`, `undo_last`, `undo_list`<br>Mesh: `mesh_list_peers`, `mesh_map_reduce`, `mesh_run_on_peer`, `mesh_run_parallel`, `result_get_latest`, `result_publish_latest` |
+| `web` | 2 | 2 | 2 | `web_read`, `web_search` |
+| **Total** | **90** | **99** | **103** | **103 defined tools** |
+
+Connected MCP servers add `mcp_{server}` groups at runtime, so their tools are not counted here. Agent entry tools such as `enable_tools` and `load_skill` are outside `ToolCatalog`.
 
 The agent checks the approval policy before executing a tool call.
 **Settings > Tools** offers **Ask for every action**, **Allow reads**, **Allow actions on this computer**, and **Allow all actions**.
@@ -130,12 +155,6 @@ Run these commands from the repository root.
 dotnet build WindowsAxon.slnx
 dotnet test --solution WindowsAxon.slnx
 dotnet run --project src/WindowsAxon.App
-```
-
-To run the evaluation cases in [eval](eval), give a settings file that has a `Models` section.
-
-```powershell
-dotnet run --project src/WindowsAxon.Eval -- --config <settings.json>
 ```
 
 The CI workflow builds and tests each push and pull request to `main`. [Workflow](.github/workflows/ci.yml)

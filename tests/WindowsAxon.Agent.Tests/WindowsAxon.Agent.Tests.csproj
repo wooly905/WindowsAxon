@@ -17,8 +17,8 @@
     <ProjectReference Include="..\..\src\WindowsAxon.Agent\WindowsAxon.Agent.csproj" />
     <ProjectReference Include="..\..\src\WindowsAxon.Hub\WindowsAxon.Hub.csproj" />
     <ProjectReference Include="..\..\src\WindowsAxon.Mesh\WindowsAxon.Mesh.csproj" />
-    <ProjectReference Include="..\..\src\WindowsAxon.Windows\WindowsAxon.Windows.csproj" />
-    <ProjectReference Include="..\..\src\WindowsAxon.Eval\WindowsAxon.Eval.csproj" />
+    <ProjectReference Include="..\..\src\WindowsAxon.Updates\WindowsAxon.Updates.csproj" />
+    <ProjectReference Include="..\..\src\WindowsAxon.WindowsTools\WindowsAxon.WindowsTools.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
@@ -40,9 +40,9 @@
     <Compile Include="..\..\src\WindowsAxon.App\MeshModes\PeerToPeer\PeerToPeerProfile.cs" Link="Desktop\MeshModes\PeerToPeer\PeerToPeerProfile.cs" />
     <Compile Include="..\..\src\WindowsAxon.App\Updates\*.cs" Link="Desktop\Updates\%(Filename)%(Extension)" />
     <!-- Host rules are compiled in; tests never start the elevated host executable. -->
-    <Compile Include="..\..\src\WindowsAxon.ScriptHost\HostRequest.cs" Link="ScriptHost\HostRequest.cs" />
-    <Compile Include="..\..\src\WindowsAxon.ScriptHost\ScriptRunner.cs" Link="ScriptHost\ScriptRunner.cs" />
-    <Compile Include="..\..\src\WindowsAxon.ScriptHost\ProcessJob.cs" Link="ScriptHost\ProcessJob.cs" />
+    <Compile Include="..\..\src\WindowsAxon.ElevatedScriptHost\HostRequest.cs" Link="ElevatedScriptHost\HostRequest.cs" />
+    <Compile Include="..\..\src\WindowsAxon.ElevatedScriptHost\ScriptRunner.cs" Link="ElevatedScriptHost\ScriptRunner.cs" />
+    <Compile Include="..\..\src\WindowsAxon.ElevatedScriptHost\ProcessJob.cs" Link="ElevatedScriptHost\ProcessJob.cs" />
     <Content Include="..\..\src\WindowsAxon.App\default-mcp-servers.json" Link="default-mcp-servers.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

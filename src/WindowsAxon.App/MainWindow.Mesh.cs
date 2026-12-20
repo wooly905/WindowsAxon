@@ -103,6 +103,8 @@ public sealed partial class MainWindow
         OnlinePeersPanel.Visibility = _service.Settings.Chat.Mesh.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         MeshStatusBadge.Text = _service.MeshState switch
         {
+            MeshConnectionState.Connected when _service.Settings.Chat.Mesh.Consensus is { } consensus =>
+                $"{_service.ConsensusOnlineVoters}/{consensus.Voters.Count} online · {_service.ConsensusStatus}",
             MeshConnectionState.Connected => $"{_service.OnlinePeers.Count} online",
             MeshConnectionState.Connecting => "Connecting...",
             MeshConnectionState.Error => "Offline",
@@ -254,7 +256,8 @@ public sealed partial class MainWindow
                                           hubPanel.Token,
                                           hubPanel.RemoveToken,
                                           p2pPanel.PairKey,
-                                          p2pPanel.RemovePairKey);
+                                          p2pPanel.RemovePairKey,
+                                          p2pPanel.Consensus);
                 hubPanel.ClearSecrets();
                 p2pPanel.ClearSecrets();
                 RefreshSecretIndicators(_service.Settings.Chat.Mesh);

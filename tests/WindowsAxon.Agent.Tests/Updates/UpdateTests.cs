@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using WindowsAxon.App;
 using WindowsAxon.App.Updates;
-using WindowsAxon.Mesh.Updates;
+using WindowsAxon.Updates;
 
 namespace WindowsAxon.Agent.Tests.Updates;
 

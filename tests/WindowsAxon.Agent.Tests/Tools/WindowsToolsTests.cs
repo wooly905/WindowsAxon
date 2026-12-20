@@ -3,7 +3,7 @@ using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.SubAgents;
 using WindowsAxon.Agent.Tools;
 using WindowsAxon.Agent.Undo;
-using WindowsAxon.Windows;
+using WindowsAxon.WindowsTools;
 using NSubstitute;
 
 namespace WindowsAxon.Agent.Tests.Tools;

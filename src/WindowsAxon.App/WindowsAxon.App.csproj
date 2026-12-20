@@ -29,9 +29,10 @@
     <PackageReference Include="Markdig" />
     <ProjectReference Include="..\WindowsAxon.Agent\WindowsAxon.Agent.csproj" />
     <ProjectReference Include="..\WindowsAxon.Mesh\WindowsAxon.Mesh.csproj" />
-    <ProjectReference Include="..\WindowsAxon.Windows\WindowsAxon.Windows.csproj" />
+    <ProjectReference Include="..\WindowsAxon.Updates\WindowsAxon.Updates.csproj" />
+    <ProjectReference Include="..\WindowsAxon.WindowsTools\WindowsAxon.WindowsTools.csproj" />
     <!-- Build order only; the elevated host must never load in the app process. -->
-    <ProjectReference Include="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\WindowsAxon.ElevatedScriptHost\WindowsAxon.ElevatedScriptHost.csproj" ReferenceOutputAssembly="false" Private="false" />
     <InternalsVisibleTo Include="WindowsAxon.Agent.Tests" />
   </ItemGroup>
   <ItemGroup>
@@ -45,24 +46,24 @@
     </ItemGroup>
   </Target>
   <!-- dotnet run: place the framework-dependent host beside the app. -->
-  <Target Name="CopyScriptHost" AfterTargets="Build" Condition="'$(PublishSingleFile)' != 'true'">
-    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Build" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier)">
-      <Output TaskParameter="TargetOutputs" ItemName="_ScriptHostTarget" />
+  <Target Name="CopyElevatedScriptHost" AfterTargets="Build" Condition="'$(PublishSingleFile)' != 'true'">
+    <MSBuild Projects="..\WindowsAxon.ElevatedScriptHost\WindowsAxon.ElevatedScriptHost.csproj" Targets="Build" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ElevatedScriptHostTarget" />
     </MSBuild>
     <ItemGroup>
-      <_ScriptHostFiles Include="%(_ScriptHostTarget.RootDir)%(_ScriptHostTarget.Directory)WindowsAxon.ScriptHost.*" />
+      <_ElevatedScriptHostFiles Include="%(_ElevatedScriptHostTarget.RootDir)%(_ElevatedScriptHostTarget.Directory)WindowsAxon.ElevatedScriptHost.*" />
     </ItemGroup>
-    <Copy SourceFiles="@(_ScriptHostFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_ElevatedScriptHostFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
   <!-- The release is one file, so embed a self-contained single-file host; the app extracts it at run time. -->
-  <Target Name="EmbedScriptHost" BeforeTargets="AssignTargetPaths" Condition="'$(PublishSingleFile)' == 'true'">
+  <Target Name="EmbedElevatedScriptHost" BeforeTargets="AssignTargetPaths" Condition="'$(PublishSingleFile)' == 'true'">
     <PropertyGroup>
-      <_ScriptHostPublishDir>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)scripthost\'))</_ScriptHostPublishDir>
+      <_ElevatedScriptHostPublishDir>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)elevatedscripthost\'))</_ElevatedScriptHostPublishDir>
     </PropertyGroup>
-    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Restore" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishTrimmed=true;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
-    <MSBuild Projects="..\WindowsAxon.ScriptHost\WindowsAxon.ScriptHost.csproj" Targets="Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishSingleFile=true;PublishTrimmed=true;EnableCompressionInSingleFile=true;DebugType=none;PublishDir=$(_ScriptHostPublishDir)" />
+    <MSBuild Projects="..\WindowsAxon.ElevatedScriptHost\WindowsAxon.ElevatedScriptHost.csproj" Targets="Restore" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishTrimmed=true;MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="..\WindowsAxon.ElevatedScriptHost\WindowsAxon.ElevatedScriptHost.csproj" Targets="Publish" Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishSingleFile=true;PublishTrimmed=true;EnableCompressionInSingleFile=true;DebugType=none;PublishDir=$(_ElevatedScriptHostPublishDir)" />
     <ItemGroup>
-      <EmbeddedResource Include="$(_ScriptHostPublishDir)WindowsAxon.ScriptHost.exe" LogicalName="WindowsAxon.ScriptHost.exe" />
+      <EmbeddedResource Include="$(_ElevatedScriptHostPublishDir)WindowsAxon.ElevatedScriptHost.exe" LogicalName="WindowsAxon.ElevatedScriptHost.exe" />
     </ItemGroup>
   </Target>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />

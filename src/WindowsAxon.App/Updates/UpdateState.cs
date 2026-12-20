@@ -1,5 +1,5 @@
 using System.Text.Json;
-using WindowsAxon.Mesh.Updates;
+using WindowsAxon.Updates;
 
 namespace WindowsAxon.App.Updates;
 

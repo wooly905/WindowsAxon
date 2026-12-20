@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using WindowsAxon.Mesh;
+using WindowsAxon.Mesh.Central;
 
 namespace WindowsAxon.Hub;
 
@@ -306,7 +307,7 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null, HubLogStore?
             case MeshMessageTypes.LogBatch:
                 if (logStore is not null
                     && envelope.DeserializePayload<LogBatchPayload>() is
-                       { StreamId.Length: > 0, Records: not null } logBatch)
+                    { StreamId.Length: > 0, Records: not null } logBatch)
                 {
                     await HandleLogBatchAsync(sender, logBatch, cancellationToken);
                 }

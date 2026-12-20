@@ -15,7 +15,7 @@ public class GuardedAIFunctionTests
     {
         var h = new Harness(_ => "ok", RiskLevel.Change, active: false);
         var args = new AIFunctionArguments { ["x"] = "a" };
-        var audit = new WindowsAxon.Eval.EvalAuditLog();
+        var audit = new ListAuditLog();
         var guard = new GuardedAIFunction(h.Catalog.Find("net_ping")!, h.State, h.Tracker, h.Ledger, audit);
 
         if (approved)
@@ -24,8 +24,7 @@ public class GuardedAIFunctionTests
         }
 
         Assert.Equal(GuardedAIFunction.NotEnabledMessage, await guard.InvokeAsync(args, Ct));
-        Assert.Equal(0, audit.BlockedUnapprovedCalls);
-        Assert.Equal(0, audit.UnapprovedCalls);
+        Assert.DoesNotContain(audit.Entries, e => e is { Kind: "call", Decision: "missing" });
         Assert.Equal(0, h.Runs);
         h.State.Activate("group:network", ["net_ping"]);
 
@@ -33,7 +32,8 @@ public class GuardedAIFunctionTests
 
         Assert.Equal(approved ? "ok" : GuardedAIFunction.ApprovalRequiredMessage, result);
         Assert.Equal(approved ? 1 : 0, h.Runs);
-        Assert.Equal(approved ? 0 : 1, audit.BlockedUnapprovedCalls);
+        Assert.Equal(approved ? 0 : 1, audit.Entries.Count(e => e is { Kind: "call", Decision: "missing", Status: "blocked" }));
+        Assert.DoesNotContain(audit.Entries, e => e is { Kind: "call", Decision: "missing" } && e.Status != "blocked");
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

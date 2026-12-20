@@ -30,6 +30,7 @@ internal sealed class PeerToPeerProfile(string knownPeersPath, Action<string> on
                                  pairKey,
                                  incomingHandler,
                                  capabilities: capabilities,
+                                 nodeId: mesh.Consensus?.VoterId,
                                  knownPeers: _knownPeers);
 
         return _node;

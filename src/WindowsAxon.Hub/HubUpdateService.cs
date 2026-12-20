@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Hosting.WindowsServices;
-using WindowsAxon.Mesh.Updates;
+using WindowsAxon.Updates;
 
 namespace WindowsAxon.Hub;
 

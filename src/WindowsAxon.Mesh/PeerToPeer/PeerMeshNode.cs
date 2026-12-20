@@ -23,7 +23,7 @@ public sealed record PeerMeshOptions
 }
 
 /// <summary>LAN peer-to-peer WindowsAxon mesh node using pair-key authenticated discovery and encrypted TCP channels.</summary>
-public sealed class PeerMeshNode : IMeshNode
+public sealed partial class PeerMeshNode : IMeshNode
 {
     private const int BeaconVersion = 1;
 
@@ -298,19 +298,47 @@ public sealed class PeerMeshNode : IMeshNode
         }
     }
 
-    public async Task<RpcResult> InvokeRpcAsync(string targetNode,
-                                                string topic,
-                                                JsonElement payload,
-                                                Action<string, JsonElement>? onEvent = null,
-                                                MeshCallContext? context = null,
-                                                CancellationToken cancellationToken = default)
+    public Task<RpcResult> InvokeRpcAsync(string targetNode,
+                                          string topic,
+                                          JsonElement payload,
+                                          Action<string, JsonElement>? onEvent = null,
+                                          MeshCallContext? context = null,
+                                          CancellationToken cancellationToken = default) =>
+        InvokeRpcCoreAsync(targetNode, topic, payload, onEvent, context, cancellationToken, null, false);
+
+    public Task<RpcResult> InvokeConsensusRpcAsync(string voterId,
+                                                   string topic,
+                                                   JsonElement payload,
+                                                   MeshCallContext? context = null,
+                                                   CancellationToken cancellationToken = default) =>
+        InvokeRpcCoreAsync("", topic, payload, null, context, cancellationToken, voterId, true);
+
+    private async Task<RpcResult> InvokeRpcCoreAsync(string targetNode,
+                                                      string topic,
+                                                      JsonElement payload,
+                                                      Action<string, JsonElement>? onEvent,
+                                                      MeshCallContext? context,
+                                                      CancellationToken cancellationToken,
+                                                      string? targetVoterId,
+                                                      bool resultUnknownOnDisconnect)
     {
         if (_state != MeshConnectionState.Connected)
         {
             return RpcResult.Fail("Peer-to-peer network is not active.");
         }
 
-        if (!_peersByDisplayName.TryGetValue(targetNode, out var peer))
+        DiscoveredPeer? peer;
+
+        if (targetVoterId is not null)
+        {
+            if (!_raftEndpoints.TryGetValue(targetVoterId, out peer))
+            {
+                return RpcResult.Fail("NO_LEADER");
+            }
+
+            targetNode = peer.RawNodeName;
+        }
+        else if (!_peersByDisplayName.TryGetValue(targetNode, out peer))
         {
             return RpcResult.Fail($"Peer '{targetNode}' is not online.");
         }
@@ -335,6 +363,7 @@ public sealed class PeerMeshNode : IMeshNode
         using (channel)
         {
             var corrId = Guid.NewGuid().ToString("N");
+            var mayHaveBeenSent = false;
             using var cancelReg = cancellationToken.Register(() =>
                 _ = TrySendAsync(channel,
                                  MeshEnvelope.Create(MeshMessageTypes.RpcCancel, new RpcCancelPayload(corrId)),
@@ -342,6 +371,7 @@ public sealed class PeerMeshNode : IMeshNode
 
             try
             {
+                mayHaveBeenSent = true;
                 await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.RpcRequest,
                                                             new RpcRequestPayload(corrId,
                                                                                   _effectiveNodeName,
@@ -357,7 +387,9 @@ public sealed class PeerMeshNode : IMeshNode
                     var envelope = await channel.ReceiveAsync(cancellationToken);
                     if (envelope is null)
                     {
-                        return RpcResult.Fail($"Peer '{targetNode}' disconnected.");
+                        return RpcResult.Fail(resultUnknownOnDisconnect
+                            ? "RESULT_UNKNOWN"
+                            : $"Peer '{targetNode}' disconnected.");
                     }
 
                     switch (envelope.Type)
@@ -389,7 +421,9 @@ public sealed class PeerMeshNode : IMeshNode
             }
             catch (Exception ex)
             {
-                return RpcResult.Fail($"RPC '{topic}' to '{targetNode}' failed: {ex.Message}");
+                return RpcResult.Fail(resultUnknownOnDisconnect && mayHaveBeenSent
+                    ? "RESULT_UNKNOWN"
+                    : $"RPC '{topic}' to '{targetNode}' failed: {ex.Message}");
             }
         }
     }
@@ -679,6 +713,24 @@ public sealed class PeerMeshNode : IMeshNode
         if (first.Type == MeshMessageTypes.StreamOpen && first.DeserializePayload<StreamOpenPayload>() is { } streamOpen)
         {
             await HandleIncomingStreamAsync(client, channel, streamOpen, cancellationToken);
+            return;
+        }
+
+        if (first.Type == MeshMessageTypes.RaftOpen)
+        {
+            try
+            {
+                if (first.DeserializePayload<RaftOpenPayload>() is { } raftOpen)
+                {
+                    await HandleIncomingRaftAsync(client, channel, raftOpen, cancellationToken);
+                }
+            }
+            finally
+            {
+                channel.Dispose();
+                client.Dispose();
+            }
+
             return;
         }
 
@@ -1269,6 +1321,8 @@ public sealed class PeerMeshNode : IMeshNode
 
         if (beacon.Leaving)
         {
+            ForgetRaftEndpoint(beacon.InstanceId);
+
             if (_discovered.TryRemove(beacon.InstanceId, out _))
             {
                 RebuildPeerSnapshot();
@@ -1294,6 +1348,7 @@ public sealed class PeerMeshNode : IMeshNode
                       || !existing.Capabilities.Services.SequenceEqual(peer.Capabilities.Services, StringComparer.OrdinalIgnoreCase);
 
         _discovered[beacon.InstanceId] = peer;
+        RememberRaftEndpoint(peer);
 
         if (changed)
         {
@@ -1337,6 +1392,7 @@ public sealed class PeerMeshNode : IMeshNode
             {
                 if (peer.LastSeenUtc < cutoff && _discovered.TryRemove(id, out _))
                 {
+                    ForgetRaftEndpoint(id);
                     removedAny = true;
                 }
             }
@@ -1539,6 +1595,7 @@ public sealed class PeerMeshNode : IMeshNode
         }
 
         await _lifetime.CancelAsync();
+        CloseRaftLinks();
         CleanupSockets();
 
         var tasks = new[] { _acceptLoopTask, _discoveryRecvTask, _discoverySendTask, _reaperTask }

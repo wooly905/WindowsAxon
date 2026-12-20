@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\WindowsAxon.Mesh\WindowsAxon.Mesh.csproj" />
+    <ProjectReference Include="..\WindowsAxon.Updates\WindowsAxon.Updates.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
   </ItemGroup>
   <ItemGroup>

@@ -15,7 +15,10 @@ using WindowsAxon.App.MeshModes;
 using WindowsAxon.App.MeshModes.Central;
 using WindowsAxon.App.MeshModes.PeerToPeer;
 using WindowsAxon.Mesh;
-using WindowsAxon.Windows;
+using WindowsAxon.Mesh.Central;
+using WindowsAxon.Mesh.PeerToPeer.Consensus;
+using WindowsAxon.Mesh.PeerToPeer;
+using WindowsAxon.WindowsTools;
 
 namespace WindowsAxon.App;
 
@@ -124,6 +127,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     private ArtifactService? _meshArtifacts;
     private FileTransferService? _meshFiles;
     private MeshOrchestrator? _meshOrchestrator;
+    private RaftService? _raftService;
 
     public event Action? EmergencyStopRequested;
 
@@ -180,6 +184,14 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
     public MeshConnectionState MeshState => _meshNode?.State ?? MeshConnectionState.Disconnected;
 
     public string MeshStatusMessage => _meshNode?.StatusMessage ?? (Settings.Chat.Mesh.IsEnabled ? "Disconnected" : "Disabled");
+
+    public string? ConsensusStatus => _raftService is null
+        ? null
+        : _raftService.Role == RaftRole.Leader
+            ? "Leader"
+            : _raftService.LeaderId is null ? "NoQuorum" : "Follower";
+
+    public int ConsensusOnlineVoters => _raftService?.OnlineVoters ?? 0;
 
     public string EffectiveMeshNodeName => _meshNode?.NodeName ?? Settings.Chat.Mesh.EffectiveNodeName;
 
@@ -400,6 +412,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                                    () => _meshFiles,
                                                    () => _meshArtifacts,
                                                    () => _meshOrchestrator,
+                                                   () => _raftService,
                                                    () => EffectiveMeshNodeName,
                                                    () => _currentCallContext.Value,
                                                    msg => ToolStarted?.Invoke(msg, "")));
@@ -902,6 +915,23 @@ appTools,
             ],
             OsDescription: Environment.OSVersion.VersionString);
         var node = profile.CreateNode(mesh, secrets, HandleIncomingRemoteTaskAsync, capabilities);
+        var raft = mesh.Consensus is { } consensus && node is PeerMeshNode peer
+            ? new RaftService(peer,
+                              consensus.ClusterId,
+                              consensus.Voters.ToArray(),
+                              Path.Combine(Path.GetDirectoryName(_settingsPath)!, "consensus"))
+            : null;
+
+        if (raft is not null)
+        {
+            raft.StatusChanged += () =>
+            {
+                if (ReferenceEquals(_raftService, raft))
+                {
+                    MeshStateChanged?.Invoke(node.State, node.StatusMessage);
+                }
+            };
+        }
 
         var jobs = new MeshJobService(node);
         var artifacts = new ArtifactService(node, _artifactStore);
@@ -957,8 +987,10 @@ appTools,
         _meshFiles = files;
         _runningProfile = profile;
         _meshOrchestrator = orchestrator;
+        _raftService = raft;
         _meshNode = node;
         node.Start();
+        raft?.Start();
     }
 
     public void StopMesh()
@@ -970,6 +1002,8 @@ appTools,
         _meshArtifacts = null;
         _meshFiles = null;
         _meshOrchestrator = null;
+        var previousRaft = Interlocked.Exchange(ref _raftService, null);
+        previousRaft?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _runningProfile?.Stop();
         _runningProfile = null;
 
@@ -986,7 +1020,8 @@ appTools,
                                  string token = "",
                                  bool removeToken = false,
                                  string pairKey = "",
-                                 bool removePairKey = false)
+                                 bool removePairKey = false,
+                                 MeshConsensusSettings? consensus = null)
     {
         hubUrl = hubUrl.Trim();
         nodeName = nodeName.Trim();
@@ -1032,8 +1067,26 @@ appTools,
             NodeName = nodeName,
             Token = tokenRef,
             PairKey = pairKeyRef,
+            Consensus = mode == MeshMode.PeerToPeer ? consensus : null,
         };
         updatedMesh.Validate();
+
+        if (updatedMesh.Consensus is { } configuredConsensus)
+        {
+            var store = new RaftFileStore(Path.Combine(Path.GetDirectoryName(_settingsPath)!, "consensus"),
+                                          configuredConsensus.ClusterId,
+                                          configuredConsensus.VoterId,
+                                          RaftMembership.Hash(configuredConsensus.Voters.ToArray()));
+
+            if (_raftService is { } raft)
+            {
+                raft.ValidateStore(store);
+            }
+            else
+            {
+                store.Load();
+            }
+        }
 
         var updated = Settings with
         {
@@ -1325,6 +1378,7 @@ appTools,
                                                    () => _meshFiles,
                                                    () => _meshArtifacts,
                                                    () => _meshOrchestrator,
+                                                   () => _raftService,
                                                    () => EffectiveMeshNodeName,
                                                    () => _currentCallContext.Value,
                                                    tool =>
