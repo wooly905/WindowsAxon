@@ -79,5 +79,7 @@ public sealed class UndoJournal(string folder, TimeProvider time)
     private static bool SameTarget(UndoEntry left, UndoEntry right) => left.Kind == "registry"
         ? JsonSerializer.Deserialize<string[]>(left.Target)!.SequenceEqual(JsonSerializer.Deserialize<string[]>(right.Target)!,
                                                                            StringComparer.OrdinalIgnoreCase)
-        : left.Target == right.Target;
+        : left.Kind == "scheduled_task"
+            ? string.Equals(left.Target, right.Target, StringComparison.OrdinalIgnoreCase)
+            : left.Target == right.Target;
 }

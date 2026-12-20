@@ -43,6 +43,7 @@ public sealed class WindowsToolSet : IDisposable
         var ui = new DesktopUiTools(resolveWindow, emergencyStop, inputActive);
         var paint = new PaintTools(ui, skills);
         var scripts = new ScriptTools(model, dataFolder, session);
+        var scheduledTasks = new ScheduledTaskTools(journal, scripts, dataFolder, session);
         _browser = new BrowserTools(dataFolder);
         _web = new WebTools(dataFolder, allowedPrivateHosts);
         foreach (var provider in new object[] {
@@ -59,14 +60,15 @@ public sealed class WindowsToolSet : IDisposable
             ui,
             new ScreenshotTools(ui),
             paint,
-            scripts
+            scripts,
+            scheduledTasks
         })
         {
             ToolRegistration.Add(catalog, provider);
         }
 
-        ToolRegistration.Add(catalog, new UndoTools(journal, [files, registry, settings], session));
-        _rules = [_browser, ui, paint, scripts, software, windowsUpdate, utilities, new UndoApprovalRule(journal)];
+        ToolRegistration.Add(catalog, new UndoTools(journal, [files, registry, settings, scheduledTasks], session));
+        _rules = [_browser, ui, paint, scripts, scheduledTasks, software, windowsUpdate, utilities, new UndoApprovalRule(journal)];
     }
 
     /// <summary>Registers the tools of a connected MCP server. Dispose closes its connection.</summary>

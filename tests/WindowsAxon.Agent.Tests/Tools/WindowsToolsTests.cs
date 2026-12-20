@@ -465,7 +465,8 @@ public sealed class WindowsToolsTests : IAsyncDisposable
             "browser",
             "web",
             "desktop_ui",
-            "scripts"
+            "scripts",
+            "schedule_tasks"
         })
         {
             Assert.Contains(group, catalog.Groups);
@@ -478,6 +479,8 @@ public sealed class WindowsToolsTests : IAsyncDisposable
             "process_stop",
             "winget_install",
             "script_run",
+            "task_create",
+            "task_delete",
             "browser_click",
             "ui_click"
         })

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -22,19 +23,23 @@ public sealed class ScriptTools(IChatClient model, string dataFolder, string ses
     private const int MaxReturnedOutput = 5000;
     private const int MaxErrorExcerpt = 800;
 
-    private readonly Dictionary<string, Script> _scripts = [];
+    private readonly ConcurrentDictionary<string, Script> _scripts = new();
 
     internal ScriptElevation Elevation { get; init; } = ScriptElevation.Default(dataFolder);
 
     private string Workspace => Path.Combine(dataFolder, "work", session);
 
-    private string Python => Path.Combine(dataFolder, "python", ".venv", "Scripts", "python.exe");
+    private string PythonScriptsFolder => Path.Combine(dataFolder, "python", ".venv", "Scripts");
+
+    private string Python => Path.Combine(PythonScriptsFolder, "python.exe");
+
+    internal const string PowerShellPolicyPath = @"Software\Policies\Microsoft\Windows\PowerShell";
 
     public static void CheckPowerShellPolicy()
     {
         foreach (var root in new[] { Registry.LocalMachine, Registry.CurrentUser })
         {
-            using var key = root.OpenSubKey("Software\\Policies\\Microsoft\\Windows\\PowerShell");
+            using var key = root.OpenSubKey(PowerShellPolicyPath);
             if (key?.GetValue("ExecutionPolicy") is not null || key?.GetValue("EnableScripts") is not null)
             {
                 throw new UnauthorizedAccessException("An administrator PowerShell policy is configured. WindowsAxon will not run PowerShell scripts. Do the task another way, for example in the application or Settings window.");
@@ -109,7 +114,7 @@ new ChatMessage(ChatRole.System,
             File.Delete(path);
             throw;
         }
-        _scripts.Add(id, new(path, language, Hash(path), draft.Summary));
+        _scripts[id] = new(path, language, Hash(path), draft.Summary);
         return new
         {
             Id = id,
@@ -145,6 +150,54 @@ new ChatMessage(ChatRole.System,
     }
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+
+    internal (string Language, string Hash, byte[] Bytes) ReadScheduledScript(string id)
+    {
+        var script = Get(id);
+        var bytes = File.ReadAllBytes(script.Path);
+
+        if (Convert.ToHexString(SHA256.HashData(bytes)) != script.Hash)
+        {
+            throw new InvalidOperationException("The approved script was modified.");
+        }
+
+        return (script.Language, script.Hash, bytes);
+    }
+
+    internal (string Language, string Hash, byte[] Bytes)? TryReadScheduledScriptForApproval(string id)
+    {
+        if (!_scripts.ContainsKey(id))
+        {
+            return null;
+        }
+
+        try
+        {
+            return ReadScheduledScript(id);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // The tool reports invalid drafts as a tool error after approval.
+            return null;
+        }
+    }
+
+    internal string ScheduledPython()
+    {
+        if (!File.Exists(Python))
+        {
+            throw new InvalidOperationException("Run python_ensure before scheduling Python scripts.");
+        }
+
+        var launcher = Path.Combine(PythonScriptsFolder, "pythonw.exe");
+
+        if (!File.Exists(launcher))
+        {
+            throw new InvalidOperationException("WindowsAxon's Python virtual environment is missing pythonw.exe.");
+        }
+
+        return launcher;
+    }
 
     private Script Get(string id)
     {

@@ -10,5 +10,8 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WindowsAxon.Agent.Tests/WindowsAxon.Agent.Tests.csproj" />
+    <Project Path="tests/WindowsAxon.Integration.Tests/WindowsAxon.Integration.Tests.csproj">
+      <Build Project="false" />
+    </Project>
   </Folder>
 </Solution>

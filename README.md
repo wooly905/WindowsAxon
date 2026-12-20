@@ -23,6 +23,18 @@ The App keeps its settings, chat history, audit logs, and personal skills under 
 The App stores API keys, the Hub token, the pair key, and MCP header values in Windows Credential Manager.
 Only one App runs at a time. A second start opens the window of the running App.
 
+### Run the scheduled task integration tests
+
+Run these tests on a signed-in Windows desktop. In Task Scheduler, select **Enable All Tasks History** before running the suite.
+
+```powershell
+dotnet test --project tests/WindowsAxon.Integration.Tests/WindowsAxon.Integration.Tests.csproj
+```
+
+The suite opens isolated WindowsAxon.App instances in **Allow all actions** mode. It fails if the App shows an approval prompt. A loopback test model issues tool calls through the chat without an API key. Windows Task Scheduler runs the temporary tasks and supplies the execution history. The suite covers all seven tools, including a real failed run. It removes the test tasks and closes the test windows when it finishes.
+
+The integration project appears under `tests` in `WindowsAxon.slnx`. Run it directly with the command above. Solution-wide builds and tests exclude it. The App talks directly to Task Scheduler in these scenarios.
+
 ## Structure and design
 
 ```mermaid
@@ -63,12 +75,13 @@ The table counts tools registered in `ToolCatalog` for each network mode. The de
 | `personalize` | 6 | 6 | 6 | `theme_apply`, `theme_get`, `theme_list`, `theme_set_mode`, `wallpaper_get`, `wallpaper_set` |
 | `printers` | 5 | 5 | 5 | `print_job_cancel`, `print_queue_list`, `printer_list`, `printer_print_test_page`, `printer_set_default` |
 | `registry` | 3 | 3 | 3 | `registry_delete_value`, `registry_read`, `registry_set_value` |
+| `schedule_tasks` | 7 | 7 | 7 | `task_create`, `task_delete`, `task_get`, `task_history`, `task_list`, `task_run`, `task_set_enabled` |
 | `scripts` | 4 | 4 | 4 | `python_ensure`, `python_install_package`, `script_create`, `script_run` |
 | `settings` | 3 | 3 | 3 | `admin_tool_open`, `control_panel_open`, `settings_open` |
 | `system` | 6 | 6 | 6 | `disk_get_usage`, `process_list`, `process_stop`, `service_list`, `system_get_info`, `system_get_performance` |
 | `utilities` | 5 | 11 | 11 | `calc_evaluate`, `clipboard_get`, `clipboard_set`, `undo_last`, `undo_list`<br>Mesh: `mesh_list_peers`, `mesh_map_reduce`, `mesh_run_on_peer`, `mesh_run_parallel`, `result_get_latest`, `result_publish_latest` |
 | `web` | 2 | 2 | 2 | `web_read`, `web_search` |
-| **Total** | **90** | **99** | **103** | **103 defined tools** |
+| **Total** | **100** | **109** | **113** | **113 defined tools** |
 
 Connected MCP servers add `mcp_{server}` groups at runtime, so their tools are not counted here. Agent entry tools such as `enable_tools` and `load_skill` are outside `ToolCatalog`.
 
@@ -77,6 +90,8 @@ The agent checks the approval policy before executing a tool call.
 The default **Allow reads** level runs ordinary reads without a prompt.
 The agent binds each one-time approval to the specific call and its arguments.
 While the agent uses the mouse and keyboard, press `Ctrl+Alt+Q` to stop it.
+
+Scheduled task tools show WindowsAxon tasks by default. Ask to include other tasks when you need to inspect them. Use `task_history` with a full task path to see up to 50 recent execution events. New tasks use the computer's local time and run as the signed-in user. When WindowsAxon manages at least one scheduled task, it checks Task Scheduler history for failures when the app opens and every 30 minutes while it runs. Enable Task Scheduler history to record new runs and receive failure notifications.
 
 ## Skills and MCP servers
 

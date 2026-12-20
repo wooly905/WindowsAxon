@@ -12,6 +12,7 @@ public sealed class EnableToolsFunction : AIFunction
     private static readonly Dictionary<string, string> GroupDescriptions = new()
     {
         ["system"] = "system information, performance, disks, processes, services",
+        ["schedule_tasks"] = "list, inspect, create, delete, enable, disable, or run Windows scheduled tasks; view execution history",
         ["files"] = "list, find, read, copy, move, delete files; folder owner and permissions (acl_get)",
         ["registry"] = "read and change HKCU registry values",
         ["printers"] = "printers, default printer, print queue",

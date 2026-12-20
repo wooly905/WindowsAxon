@@ -94,6 +94,7 @@
                         </StackPanel>
                     </InfoBar.Content>
                 </InfoBar>
+                <InfoBar x:Name="ScheduledTaskBar" IsOpen="False" Severity="Warning" Title="Scheduled tasks" />
                 <TextBlock x:Name="InputBanner" Visibility="Collapsed" Text="WindowsAxon is using the mouse and keyboard — press Ctrl+Alt+Q to stop." TextWrapping="Wrap" />
             </StackPanel>
             <ScrollViewer x:Name="ConversationScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

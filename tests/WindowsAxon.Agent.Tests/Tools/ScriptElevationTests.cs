@@ -270,7 +270,7 @@ public sealed class ScriptElevationTests : IDisposable
     }
 
     [Fact]
-    public void Operational_catalog_has_93_tools()
+    public void Operational_catalog_has_100_tools()
     {
         var catalog = new ToolCatalog();
         var windowTools = new WindowsAxon.App.WindowsWindowTools();
@@ -284,7 +284,7 @@ public sealed class ScriptElevationTests : IDisposable
                                                () => { },
                                                _ => { });
 
-        Assert.Equal(93, catalog.Entries.Count);
+        Assert.Equal(100, catalog.Entries.Count);
     }
 
     public void Dispose()

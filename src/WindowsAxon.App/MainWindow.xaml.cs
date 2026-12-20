@@ -119,6 +119,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         }
 
         _ = CheckForUpdatesAsync(_closing.Token);
+        _ = CheckScheduledTasksAsync(_closing.Token);
         Closed += (_, _) =>
         {
             _pruneTimer.Stop();
