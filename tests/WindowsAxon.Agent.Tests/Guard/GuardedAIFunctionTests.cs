@@ -269,6 +269,19 @@ public class GuardedAIFunctionTests
     }
 
     [Fact]
+    public async Task Document_read_preserves_long_output()
+    {
+        var text = new string('x', GuardedAIFunction.MaxObservationChars + 2000);
+        var catalog = new ToolCatalog();
+        catalog.Add(AIFunctionFactory.Create(() => text, "fs_read_document"), "files", RiskLevel.Read);
+        var state = new ToolSelectionState(catalog, 14);
+        state.Activate("group:files", ["fs_read_document"]);
+        var guard = new GuardedAIFunction(catalog.Find("fs_read_document")!, state, new CallTracker(), new ApprovalLedger(), new ListAuditLog());
+
+        Assert.Equal(text, await guard.InvokeAsync(new AIFunctionArguments(), Ct));
+    }
+
+    [Fact]
     public async Task Card_number_across_the_error_cut_is_masked()
     {
         var h = new Harness(_ => throw new InvalidOperationException(new string('e', GuardedAIFunction.MaxErrorChars - 10) + " 4111111111111111"));

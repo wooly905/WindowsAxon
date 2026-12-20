@@ -182,6 +182,31 @@ public sealed class RemoteConversationSessionTests
         }
     }
 
+    [Theory]
+    [InlineData("fs_read_document_outline", ApprovalLevel.All, RemoteApprovalAnswer.Allow, 0)]
+    [InlineData("fs_search_document", ApprovalLevel.All, RemoteApprovalAnswer.Allow, 0)]
+    [InlineData("fs_read_document", ApprovalLevel.All, RemoteApprovalAnswer.Allow, 0)]
+    [InlineData("fs_read_document_outline", ApprovalLevel.Local, RemoteApprovalAnswer.Deny, 1)]
+    [InlineData("fs_search_document", ApprovalLevel.Local, RemoteApprovalAnswer.Deny, 1)]
+    [InlineData("fs_read_document", ApprovalLevel.Local, RemoteApprovalAnswer.Deny, 1)]
+    public async Task ForwardedDocumentReadsFollowTheLocalApprovalLevel(string tool,
+        ApprovalLevel level, RemoteApprovalAnswer expected, int prompts)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"WindowsAxon-RemoteApproval-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        var approvals = Substitute.For<IApprovalPrompter>();
+        approvals.AskAsync(Arg.Any<FunctionCallContent>(), Arg.Any<ApprovalDecision>(), Arg.Any<CancellationToken>())
+            .Returns(ApprovalAnswer.Deny);
+        using var service = new DesktopChatService(approvals, Substitute.For<IStepLimitPrompter>(),
+            settingsPath: Path.Combine(folder, "settings.json"), chatHistoryFolder: Path.Combine(folder, "history"));
+        service.SaveApprovalLevel(level);
+        var request = new TaskApprovalRequestPayload("t1", "a1", tool, "{}", null, true);
+
+        Assert.Equal(expected, await service.AskRemoteApprovalAsync("pc-2", request, Ct));
+        await approvals.Received(prompts).AskAsync(Arg.Any<FunctionCallContent>(),
+            Arg.Is<ApprovalDecision>(decision => !decision.AllowForConversation), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task SameConversationIdPreservesContextAcrossRemoteTurns()
     {

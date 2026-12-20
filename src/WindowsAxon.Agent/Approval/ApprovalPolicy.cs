@@ -30,6 +30,12 @@ public sealed class ApprovalPolicy(ToolCatalog catalog,
             return Auto;
         }
 
+        var documentRule = _rules.OfType<SensitiveReadRule>().FirstOrDefault(r => r.RequiresDocumentApproval(call.Name));
+        if (documentRule is not null)
+        {
+            return documentRule.Decide(call);
+        }
+
         var entry = catalog.Find(call.Name);
         if (entry is null)
         {

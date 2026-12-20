@@ -58,7 +58,7 @@ The table counts tools registered in `ToolCatalog` for each network mode. The de
 | `desktop_ui` | 15 | 15 | 15 | `paint_add_text`, `paint_draw_free`, `paint_draw_shape`, `paint_new_canvas`, `paint_save`, `ui_click`, `ui_close_window`, `ui_drag`, `ui_focus_window`, `ui_list_windows`, `ui_press_keys`, `ui_read_text`, `ui_screenshot`, `ui_snapshot`, `ui_type` |
 | `devices` | 5 | 5 | 5 | `brightness_set`, `power_plan_list`, `power_plan_set`, `volume_get`, `volume_set` |
 | `eventlog` | 2 | 2 | 2 | `eventlog_list_logs`, `eventlog_query` |
-| `files` | 9 | 12 | 16 | `acl_get`, `acl_set`, `fs_copy`, `fs_create_dir`, `fs_delete`, `fs_find_files`, `fs_list_dir`, `fs_move`, `fs_read_text`<br>Mesh: `mesh_artifact_fetch`, `mesh_artifact_publish`, `mesh_send_file`<br>Central Server: `hub_file_delete`, `hub_file_download`, `hub_file_list`, `hub_file_upload` |
+| `files` | 12 | 15 | 19 | `acl_get`, `acl_set`, `fs_copy`, `fs_create_dir`, `fs_delete`, `fs_find_files`, `fs_list_dir`, `fs_move`, `fs_read_document`, `fs_read_document_outline`, `fs_read_text`, `fs_search_document`<br>Mesh: `mesh_artifact_fetch`, `mesh_artifact_publish`, `mesh_send_file`<br>Central Server: `hub_file_delete`, `hub_file_download`, `hub_file_list`, `hub_file_upload` |
 | `network` | 4 | 4 | 4 | `net_dns_lookup`, `net_get_config`, `net_ping`, `net_test_port` |
 | `personalize` | 6 | 6 | 6 | `theme_apply`, `theme_get`, `theme_list`, `theme_set_mode`, `wallpaper_get`, `wallpaper_set` |
 | `printers` | 5 | 5 | 5 | `print_job_cancel`, `print_queue_list`, `printer_list`, `printer_print_test_page`, `printer_set_default` |

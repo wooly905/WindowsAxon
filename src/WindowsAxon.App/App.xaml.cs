@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using WindowsAxon.App.Updates;
 using WindowsAxon.Mesh;
+using WindowsAxon.WindowsTools;
 
 namespace WindowsAxon.App;
 
@@ -25,6 +26,7 @@ public partial class App : Application
             return;
         }
 
+        WindowsToolSet.ClearAbandonedDocumentCaches(AppInstance.DataFolder);
         _window = new MainWindow();
         _window.Activate();
     }

@@ -80,7 +80,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                               string session,
                                               Action emergencyStop,
                                               Action<bool> inputActive,
-                                              IEnumerable<string>? allowedPrivateHosts)
+                                              IEnumerable<string>? allowedPrivateHosts,
+                                              Func<int>? contextWindow = null)
     {
         ToolRegistration.Add(catalog, appTools);
         ToolRegistration.Add(catalog, windowTools);
@@ -91,7 +92,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                   windowTools.ResolveHandle,
                                   emergencyStop,
                                   inputActive,
-                                  allowedPrivateHosts);
+                                  allowedPrivateHosts,
+                                  contextWindow);
     }
 
     private readonly string _settingsPath = settingsPath is null ? SettingsPath : Path.GetFullPath(settingsPath);
@@ -404,7 +406,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                    Guid.NewGuid().ToString("N"),
                                    () => EmergencyStopRequested?.Invoke(),
                                    active => InputActiveChanged?.Invoke(active),
-                                   Settings.Chat.AllowedPrivateHosts);
+                                   Settings.Chat.AllowedPrivateHosts,
+                                   () => Settings.Chat.ContextWindow);
             if (Settings.Chat.Mesh.IsEnabled)
             {
                 ToolRegistration.Add(catalog,
@@ -1193,6 +1196,7 @@ appTools,
                                                                      TaskApprovalRequestPayload req,
                                                                      CancellationToken cancellationToken)
     {
+        var documentRead = SensitiveReadRule.IsDocumentTool(req.ToolName);
         // The remote computer asks this user, so this user's "Allow all actions" answers for them.
         if (Settings.Chat.ResolveApprovalLevel() == ApprovalLevel.All)
         {
@@ -1217,7 +1221,7 @@ appTools,
             ? $"Remote computer '{targetNode}' requests approval to run '{req.ToolName}'."
             : $"[Remote: {targetNode}] {req.Note}";
         var answer = await approvals.AskAsync(call,
-                                              new ApprovalDecision(ApprovalOutcome.Ask, req.AllowForConversation, note),
+                                              new ApprovalDecision(ApprovalOutcome.Ask, req.AllowForConversation && !documentRead, note),
                                               cancellationToken);
         return answer switch
         {
@@ -1370,7 +1374,8 @@ appTools,
                                   sessionId,
                                   () => { },
                                   _ => { },
-                                  Settings.Chat.AllowedPrivateHosts);
+                                  Settings.Chat.AllowedPrivateHosts,
+                                  () => chatSettings.ContextWindow);
             if (Settings.Chat.Mesh.IsEnabled)
             {
                 ToolRegistration.Add(catalog,

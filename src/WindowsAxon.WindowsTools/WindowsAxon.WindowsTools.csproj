@@ -12,10 +12,12 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WindowsAxon.Agent\WindowsAxon.Agent.csproj" />
+    <PackageReference Include="DocumentFormat.OpenXml" />
     <PackageReference Include="Microsoft.Playwright" />
     <PackageReference Include="ModelContextProtocol" />
     <PackageReference Include="System.Diagnostics.EventLog" />
     <PackageReference Include="System.Management" />
     <PackageReference Include="NAudio.Wasapi" />
+    <PackageReference Include="PdfPig" />
   </ItemGroup>
 </Project>

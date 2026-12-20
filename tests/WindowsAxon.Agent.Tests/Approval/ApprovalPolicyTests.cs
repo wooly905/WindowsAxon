@@ -7,6 +7,26 @@ namespace WindowsAxon.Agent.Tests.Approval;
 
 public class ApprovalPolicyTests
 {
+    [Theory]
+    [InlineData("fs_read_document_outline")]
+    [InlineData("fs_search_document")]
+    [InlineData("fs_read_document")]
+    public void Remote_document_reads_follow_approval_level(string name)
+    {
+        foreach (var level in Enum.GetValues<ApprovalLevel>())
+        {
+            var catalog = new ToolCatalog();
+            catalog.Add(AIFunctionFactory.Create(() => "", name), "files", RiskLevel.Read, policyDriven: true);
+            var policy = new ApprovalPolicy(catalog, [new SensitiveReadRule(true, "api.example.com")], level);
+            var call = Call(name);
+            policy.AllowForConversation(call);
+            var expected = level == ApprovalLevel.All
+                ? new ApprovalDecision(ApprovalOutcome.AutoApprove, false, null)
+                : new ApprovalDecision(ApprovalOutcome.Ask, false, "The content will be sent to api.example.com.");
+            Assert.Equal(expected, policy.Decide(call));
+        }
+    }
+
     [Fact]
     public void Automatic_read_approval_does_not_run_the_rule_decision()
     {

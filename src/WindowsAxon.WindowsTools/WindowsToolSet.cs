@@ -2,6 +2,7 @@ using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Tools;
 using WindowsAxon.Agent.Undo;
 using Microsoft.Extensions.AI;
+using WindowsAxon.WindowsTools.Documents;
 
 namespace WindowsAxon.WindowsTools;
 
@@ -9,11 +10,14 @@ public sealed class WindowsToolSet : IDisposable
 {
     private readonly BrowserTools _browser;
     private readonly WebTools _web;
+    private readonly DocumentTools _documents;
     private readonly IReadOnlyList<IApprovalRule> _rules;
     private readonly List<McpServerTools> _mcpServers = [];
 
     /// <summary>The personal skills folder in a data folder. New chats load skills from it.</summary>
     public static string SkillsFolder(string dataFolder) => Path.Combine(dataFolder, "skills");
+
+    public static void ClearAbandonedDocumentCaches(string dataFolder) => DocumentCache.ClearAbandoned(dataFolder);
 
     public IReadOnlyList<IApprovalRule> ApprovalRules => [.. _rules, .. _mcpServers];
 
@@ -24,11 +28,13 @@ public sealed class WindowsToolSet : IDisposable
                           Func<string, nint> resolveWindow,
                           Action emergencyStop,
                           Action<bool> inputActive,
-                          IEnumerable<string>? allowedPrivateHosts = null)
+                          IEnumerable<string>? allowedPrivateHosts = null,
+                          Func<int>? contextWindow = null)
     {
         var journal = new UndoJournal(Path.Combine(dataFolder, "undo"), TimeProvider.System);
         var skills = SkillsFolder(dataFolder);
         var files = new FileTools(journal, session, skills);
+        _documents = new DocumentTools(dataFolder, contextWindow ?? (() => 16384));
         var registry = new RegistryTools(journal, session);
         var settings = new SettingsTools(journal, session);
         var software = new SoftwareTools();
@@ -42,6 +48,7 @@ public sealed class WindowsToolSet : IDisposable
         foreach (var provider in new object[] {
             new SystemTools(),
             files,
+            _documents,
             registry,
             settings,
             software,
@@ -71,6 +78,7 @@ public sealed class WindowsToolSet : IDisposable
 
     public void Dispose()
     {
+        _documents.Dispose();
         _web.Dispose();
         Task.Run(async () =>
         {

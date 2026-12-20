@@ -6,7 +6,10 @@ namespace WindowsAxon.Agent.Approval;
 public sealed class SensitiveReadRule(bool endpointIsRemote, string endpointHost) : IApprovalRule
 {
     private static readonly HashSet<string> Tools = [
-"fs_read_text",
+        "fs_read_text",
+        "fs_read_document_outline",
+        "fs_search_document",
+        "fs_read_document",
         "browser_read",
         "ui_read_text",
         "browser_snapshot",
@@ -17,8 +20,12 @@ public sealed class SensitiveReadRule(bool endpointIsRemote, string endpointHost
 
     public bool AppliesTo(string toolName) => Tools.Contains(toolName);
 
+    internal bool RequiresDocumentApproval(string toolName) => endpointIsRemote && IsDocumentTool(toolName);
+
+    public static bool IsDocumentTool(string toolName) => toolName is "fs_read_document_outline" or "fs_search_document" or "fs_read_document";
+
     public ApprovalDecision Decide(FunctionCallContent call) =>
         endpointIsRemote
-        ? new ApprovalDecision(ApprovalOutcome.Ask, true, $"The content will be sent to {endpointHost}.")
+        ? new ApprovalDecision(ApprovalOutcome.Ask, !IsDocumentTool(call.Name), $"The content will be sent to {endpointHost}.")
         : new ApprovalDecision(ApprovalOutcome.AutoApprove, false, null);
 }

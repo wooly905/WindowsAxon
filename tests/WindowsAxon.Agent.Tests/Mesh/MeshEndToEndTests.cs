@@ -1,6 +1,10 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -8,14 +12,98 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
+using WindowsAxon.Agent.Selection;
+using WindowsAxon.Agent.Settings;
+using WindowsAxon.Agent.Tests.Fakes;
+using WindowsAxon.App;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
 using WindowsAxon.Mesh.Central;
+using WindowsAxon.Mesh.PeerToPeer;
+using W = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace WindowsAxon.Agent.Tests.Mesh;
 
 public sealed class MeshEndToEndTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Remote_agent_reads_large_document_through_mesh(bool central)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "windowsaxon-remote-document-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "large.docx");
+        var bytes = new byte[5_500_000];
+        new Random(713).NextBytes(bytes);
+        using (var document = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document))
+        {
+            var part = document.AddMainDocumentPart();
+            part.Document = new W.Document(new W.Body(
+                new W.Paragraph(new W.Run(new W.Text("remote document target phrase"))),
+                new W.Paragraph(new W.Run(new W.Text(Convert.ToBase64String(bytes))))));
+        }
+        Assert.True(new FileInfo(path).Length > 5 * 1024 * 1024);
+
+        var model = new ScriptedChatClient()
+            .Reply(JsonSerializer.Serialize(new { thought = "enable files", action = "enable_tools", args = new { group = "files" } }))
+            .Reply(JsonSerializer.Serialize(new { thought = "outline", action = "fs_read_document_outline", args = new { path } }))
+            .Reply(JsonSerializer.Serialize(new { thought = "search", action = "fs_search_document", args = new { path, query = "remote document target phrase" } }))
+            .Reply(JsonSerializer.Serialize(new { thought = "read", action = "fs_read_document", args = new { path, section = 1 } }))
+            .Reply(JsonSerializer.Serialize(new { thought = "done", action = "final_answer", answer = "remote document target phrase" }));
+        using var service = new DesktopChatService(Substitute.For<IApprovalPrompter>(),
+            Substitute.For<IStepLimitPrompter>(), settingsPath: Path.Combine(folder, "settings.json"),
+            chatHistoryFolder: Path.Combine(folder, "history"));
+        var settings = service.Settings;
+        var endpoint = new EndpointSettings { BaseUrl = new UriBuilder(Uri.UriSchemeHttps, "example.invalid").Uri.ToString() };
+        var chat = settings.Chat with { ToolSelection = ToolSelectionMode.Groups, McpServers = [], Mesh = new MeshSettings(), ApprovalLevel = ApprovalLevel.Read };
+        typeof(DesktopChatService).GetProperty(nameof(DesktopChatService.Settings))!.SetValue(service,
+            settings with { Chat = chat, Endpoints = new Dictionary<string, EndpointSettings> { [chat.Endpoint] = endpoint } });
+        service.RemoteModelFactory = _ => Task.FromResult<IChatClient>(model);
+
+        await using var hub = central ? await TestHubServer.StartAsync(token: null) : null;
+        IMeshNode sender;
+        IMeshNode receiver;
+        if (hub is not null)
+        {
+            sender = new HubMeshNode(hub.WebSocketUri, "Sender", null, (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)));
+            receiver = new HubMeshNode(hub.WebSocketUri, "Receiver", null, service.HandleIncomingRemoteTaskAsync);
+        }
+        else
+        {
+            using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            var port = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
+            udp.Close();
+            var options = new PeerMeshOptions { DiscoveryPort = port, LoopbackOnly = true, BeaconInterval = TimeSpan.FromMilliseconds(200) };
+            var pair = Guid.NewGuid().ToString("N");
+            sender = new PeerMeshNode("Sender", pair, (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)), options);
+            receiver = new PeerMeshNode("Receiver", pair, service.HandleIncomingRemoteTaskAsync, options);
+        }
+
+        await using (sender)
+        await using (receiver)
+        {
+            sender.Start();
+            receiver.Start();
+            await WaitUntilAsync(() => sender.OnlinePeers.Contains("Receiver"));
+            var approvals = new List<string>();
+            var tools = new List<string>();
+            var result = await sender.RunRemoteTaskAsync("Receiver", "Read the synthetic document.", "document-test", false,
+                tools.Add, (request, _) => { approvals.Add(request.ToolName); return Task.FromResult(RemoteApprovalAnswer.Allow); },
+                TestContext.Current.CancellationToken);
+            Assert.True(result.Status == RemoteRunStatus.Answered, $"{result.Text}; model calls: {model.Calls.Count}; tools: {string.Join(", ", tools)}");
+            Assert.Contains("remote document target phrase", result.Text);
+            Assert.Contains("fs_read_document_outline", tools);
+            Assert.Contains("fs_search_document", tools);
+            Assert.Contains("fs_read_document", tools);
+            Assert.Equal(3, approvals.Count);
+            var observations = string.Join("\n", model.Calls.SelectMany(call => call.Messages).Select(message => message.Text));
+            Assert.Contains("remote document target phrase", observations);
+            Assert.Contains("Section 1:", observations);
+        }
+    }
+
     [Fact]
     public async Task DispatchesTaskStreamsToolAndForwardsApprovalToCaller()
     {
