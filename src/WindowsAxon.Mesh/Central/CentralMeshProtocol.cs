@@ -16,20 +16,24 @@ public sealed record RegisterPayload(string NodeName,
                                      string? NodeId = null,
                                      PeerCapabilities? Capabilities = null);
 
-/// <param name="KnownNodes">Every node that joined the hub at least once, online or not.</param>
+/// <param name="KnownNodes">Nodes that are online or within the offline retention window.</param>
+/// <param name="ExpiredNodes">Nodes removed by offline retention since their last join.</param>
 public sealed record RegisteredPayload(string NodeName,
                                        IReadOnlyList<string> Peers,
                                        IReadOnlyList<PeerInfo>? PeerInfos = null,
                                        IReadOnlyList<string>? KnownNodes = null,
-                                       IReadOnlyList<string>? Features = null);
+                                       IReadOnlyList<string>? Features = null,
+                                       IReadOnlyList<string>? ExpiredNodes = null);
 
 /// <summary>First message on an extra data-lane connection of an already registered node.</summary>
 public sealed record LaneAttachPayload(string NodeName, string NodeId, int Lane);
 
-/// <param name="KnownNodes">Every node that joined the hub at least once, online or not.</param>
+/// <param name="KnownNodes">Nodes that are online or within the offline retention window.</param>
+/// <param name="ExpiredNodes">Nodes removed by offline retention since their last join.</param>
 public sealed record PeersUpdatedPayload(IReadOnlyList<string> Peers,
                                          IReadOnlyList<PeerInfo>? PeerInfos = null,
-                                         IReadOnlyList<string>? KnownNodes = null);
+                                         IReadOnlyList<string>? KnownNodes = null,
+                                         IReadOnlyList<string>? ExpiredNodes = null);
 
 public sealed record ErrorPayload(string Code, string Message);
 

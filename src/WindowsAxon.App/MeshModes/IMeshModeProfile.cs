@@ -10,8 +10,10 @@ namespace WindowsAxon.App.MeshModes;
 /// </summary>
 internal interface IMeshModeProfile : IDisposable
 {
-    /// <summary>Every computer that joined the mesh at least once.</summary>
+    /// <summary>Computers that are online or within the offline retention window.</summary>
     IReadOnlyList<string> KnownPeers { get; }
+
+    IReadOnlyList<string> ExpiredPeers { get; }
 
     IMeshNode CreateNode(MeshSettings mesh,
                          WindowsSecretStore secrets,

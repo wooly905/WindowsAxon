@@ -166,8 +166,10 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     public IReadOnlyList<PeerInfo> OnlinePeerInfos => _meshNode?.PeerInfos ?? [];
 
-    /// <summary>Every computer that joined the mesh at least once: the hub's list, or the local list in Peer-to-Peer mode.</summary>
+    /// <summary>Computers that are online or within the offline retention window.</summary>
     public IReadOnlyList<string> KnownPeers => ModeProfile?.KnownPeers ?? [];
+
+    internal IReadOnlyList<string> ExpiredPeers => ModeProfile?.ExpiredPeers ?? [];
 
     internal bool IsKnownPeerOnline(string peerName) => _runningProfile?.IsKnownPeerOnline(peerName) == true;
 

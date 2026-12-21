@@ -36,6 +36,7 @@ builder.Services.AddSingleton(sp =>
     return new KnownNodeList(knownNodesPath, message => logger.LogWarning("{Message}", message));
 });
 builder.Services.AddSingleton<MeshHubRouter>();
+builder.Services.AddHostedService<KnownNodeRetentionService>();
 builder.Services.AddSingleton<HubUpdateService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HubUpdateService>());
 

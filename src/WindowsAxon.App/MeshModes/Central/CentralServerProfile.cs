@@ -20,6 +20,8 @@ internal sealed class CentralServerProfile(string hubOutboxFolder) : IMeshModePr
     /// <summary>The hub's list of computers; empty while not connected.</summary>
     public IReadOnlyList<string> KnownPeers => _node?.KnownPeers ?? [];
 
+    public IReadOnlyList<string> ExpiredPeers => _node?.ExpiredPeers ?? [];
+
     public IMeshNode CreateNode(MeshSettings mesh,
                                 WindowsSecretStore secrets,
                                 Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> incomingHandler,

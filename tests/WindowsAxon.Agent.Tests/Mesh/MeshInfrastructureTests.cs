@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using WindowsAxon.Agent.Tests.Fakes;
 using WindowsAxon.App;
 using WindowsAxon.Hub;
 using WindowsAxon.Mesh;
@@ -509,6 +510,48 @@ public sealed class MeshInfrastructureTests : IDisposable
     }
 
     [Fact]
+    public async Task PeerToPeerWaitsForDiscoveryAndNotifiesWhenAnOfflinePeerExpires()
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var knownPeers = new KnownNodeList(path, timeProvider: clock);
+        knownPeers.Add(["Offline", "Online"]);
+        clock.Now += TimeSpan.FromDays(11);
+
+        var options = new PeerMeshOptions
+        {
+            DiscoveryPort = NextTestPort(),
+            BeaconInterval = TimeSpan.FromMilliseconds(200),
+            PeerTimeout = TimeSpan.FromSeconds(4),
+            LoopbackOnly = true,
+        };
+        await using var online = new PeerMeshNode("Online", "known-peer-key", AnswerTask, options);
+        await using var observer = new PeerMeshNode("Observer",
+                                                    "known-peer-key",
+                                                    AnswerTask,
+                                                    options,
+                                                    knownPeers: knownPeers);
+        var pruned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        observer.PeersChanged += peers =>
+        {
+            if (peers.Contains("Online") && !observer.KnownPeers.Contains("Offline"))
+            {
+                pruned.TrySetResult();
+            }
+        };
+
+        online.Start();
+        observer.Start();
+        Assert.Contains("Offline", observer.KnownPeers);
+        await pruned.Task.WaitAsync(TimeSpan.FromSeconds(8), TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Online"], observer.KnownPeers);
+        var reloaded = new KnownNodeList(path, timeProvider: clock);
+        Assert.Equal(["Online"], reloaded.Names);
+        Assert.Equal(["Offline"], reloaded.ExpiredNames);
+    }
+
+    [Fact]
     public void KnownNodeListIgnoresDuplicatesClearsAndHandlesCorruptOrLockedFiles()
     {
         var path = Path.Combine(_tempDir, "known-peers.json");
@@ -565,6 +608,216 @@ public sealed class MeshInfrastructureTests : IDisposable
         Assert.Empty(new KnownNodeList(path, errors.Add).Names);
     }
 
+    [Fact]
+    public void KnownNodeListPrunesOnlyAfterTenDaysAndPersistsOnlineLastSeen()
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var maxAge = TimeSpan.FromDays(10);
+        var list = new KnownNodeList(path, timeProvider: clock);
+        list.Add(["Offline", "Online"]);
+
+        clock.Now += maxAge;
+        Assert.False(list.Prune(maxAge, ["online"]));
+        Assert.Equal(["Offline", "Online"], list.Names);
+        Assert.Empty(list.ExpiredNames);
+
+        clock.Now += TimeSpan.FromHours(1);
+        var reloaded = new KnownNodeList(path, timeProvider: clock);
+        Assert.True(reloaded.Prune(maxAge, []));
+        Assert.Equal(["Online"], reloaded.Names);
+        Assert.Equal(["Offline"], reloaded.ExpiredNames);
+
+        var persisted = new KnownNodeList(path, timeProvider: clock);
+        Assert.Equal(["Online"], persisted.Names);
+        Assert.Equal(["Offline"], persisted.ExpiredNames);
+
+        persisted.Touch(["Offline"]);
+        Assert.Equal(["Offline"], persisted.ExpiredNames);
+        Assert.True(persisted.Add(["offline"]));
+        Assert.Empty(new KnownNodeList(path, timeProvider: clock).ExpiredNames);
+    }
+
+    [Fact]
+    public void KnownNodeListRecoversAndClearsPersistedExpiryRecords()
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var list = new KnownNodeList(path, timeProvider: clock);
+        list.Add(["Old peer"]);
+        clock.Now += TimeSpan.FromDays(11);
+        Assert.True(list.Prune(TimeSpan.FromDays(10), []));
+        Assert.Equal(["Old peer"], list.ExpiredNames);
+
+        KnownNodeList reloaded;
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            reloaded = new KnownNodeList(path, timeProvider: clock);
+            Assert.Empty(reloaded.ExpiredNames);
+        }
+
+        Assert.True(reloaded.Prune(TimeSpan.FromDays(10), []));
+        Assert.Equal(["Old peer"], reloaded.ExpiredNames);
+        reloaded.Clear();
+
+        Assert.Empty(reloaded.ExpiredNames);
+        Assert.Empty(new KnownNodeList(path, timeProvider: clock).ExpiredNames);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void KnownNodeListRefreshDoesNotRestoreClearedPeers(bool prune)
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        var list = new KnownNodeList(path);
+        list.Add(["Old peer"]);
+        list.Clear();
+
+        if (prune)
+        {
+            list.Prune(TimeSpan.FromDays(10), ["Old peer"]);
+        }
+        else
+        {
+            list.Touch(["Old peer"]);
+        }
+
+        Assert.Empty(list.Names);
+        Assert.Empty(new KnownNodeList(path).Names);
+    }
+
+    [Fact]
+    public void KnownNodeListPurgesExpiryRecordsEightHoursAfterPruning()
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var maxAge = TimeSpan.FromDays(10);
+        var list = new KnownNodeList(path, timeProvider: clock);
+        list.Add(["Old peer"]);
+        clock.Now += TimeSpan.FromDays(12);
+        Assert.True(list.Prune(maxAge, []));
+
+        clock.Now += TimeSpan.FromHours(4);
+        var reloaded = new KnownNodeList(path, timeProvider: clock);
+        Assert.Equal(["Old peer"], reloaded.ExpiredNames);
+        clock.Now += TimeSpan.FromHours(4);
+        Assert.False(reloaded.Prune(maxAge, []));
+        Assert.Equal(["Old peer"], reloaded.ExpiredNames);
+
+        clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Empty(reloaded.ExpiredNames);
+        Assert.Contains("Old peer", File.ReadAllText(path));
+        Assert.True(reloaded.Prune(maxAge, []));
+        Assert.DoesNotContain("Old peer", File.ReadAllText(path));
+        Assert.False(reloaded.Prune(maxAge, []));
+    }
+
+    [Fact]
+    public void KnownNodeListMigratesUntimedExpiryRecordsOnce()
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        File.WriteAllText(path, """{"nodes":[],"expiredNames":["Old peer"]}""");
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        Assert.Equal(["Old peer"], new KnownNodeList(path, timeProvider: clock).ExpiredNames);
+
+        clock.Now += TimeSpan.FromHours(7);
+        var reloaded = new KnownNodeList(path, timeProvider: clock);
+        Assert.Equal(["Old peer"], reloaded.ExpiredNames);
+
+        clock.Now += TimeSpan.FromHours(2);
+        Assert.True(reloaded.Prune(TimeSpan.FromDays(10), []));
+        Assert.DoesNotContain("Old peer", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void KnownNodeListMigratesLegacyNamesWithAFullRetentionWindow()
+    {
+        var path = Path.Combine(_tempDir, "known-peers.json");
+        File.WriteAllText(path, """{"nodes":["Computer A","Computer B"]}""");
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+
+        Assert.Equal(["Computer A", "Computer B"], new KnownNodeList(path, timeProvider: clock).Names);
+        using var migrated = JsonDocument.Parse(File.ReadAllText(path));
+        var entry = migrated.RootElement.GetProperty("nodes")[0];
+        Assert.Equal("Computer A", entry.GetProperty("name").GetString());
+        Assert.Equal(clock.Now, entry.GetProperty("lastSeenUtc").GetDateTimeOffset());
+
+        clock.Now += TimeSpan.FromDays(10) + TimeSpan.FromHours(1);
+        var reloaded = new KnownNodeList(path, timeProvider: clock);
+        Assert.True(reloaded.Prune(TimeSpan.FromDays(10), []));
+        Assert.Empty(reloaded.Names);
+    }
+
+    [Fact]
+    public async Task HubBroadcastsKnownNodesWithoutPeersOfflineForMoreThanTenDays()
+    {
+        var path = Path.Combine(_tempDir, "known-nodes.json");
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        await using var hub = await TestHubServer.StartAsync(new KnownNodeList(path, timeProvider: clock));
+        await using var online = new HubMeshNode(hub.WebSocketUri, "Online", null, AnswerTask);
+
+        await using (var offline = new HubMeshNode(hub.WebSocketUri, "Offline", null, AnswerTask))
+        {
+            online.Start();
+            offline.Start();
+            await WaitUntilAsync(() => online.OnlinePeers.Contains("Offline"));
+            clock.Now += TimeSpan.FromDays(1);
+        }
+
+        await WaitUntilAsync(() => !online.OnlinePeers.Contains("Offline"));
+        Assert.Equal(["Offline", "Online"], online.KnownPeers);
+
+        clock.Now += TimeSpan.FromDays(10);
+        await hub.Router.PruneKnownNodesAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["Offline", "Online"], hub.Router.KnownNodes);
+        Assert.Empty(online.ExpiredPeers);
+
+        clock.Now += TimeSpan.FromHours(1);
+        await hub.Router.PruneKnownNodesAsync(TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => online.ExpiredPeers.SequenceEqual(["Offline"]));
+        Assert.Equal(["Online"], online.KnownPeers);
+        Assert.Equal(["Online"], new KnownNodeList(path, timeProvider: clock).Names);
+
+        await using (var newcomer = new HubMeshNode(hub.WebSocketUri, "Newcomer", null, AnswerTask))
+        {
+            newcomer.Start();
+            await WaitUntilAsync(() => newcomer.State == MeshConnectionState.Connected);
+            Assert.Equal(["Offline"], newcomer.ExpiredPeers);
+        }
+
+        await WaitUntilAsync(() => !online.OnlinePeers.Contains("Newcomer"));
+        await using var rejoined = new HubMeshNode(hub.WebSocketUri, "Offline", null, AnswerTask);
+        rejoined.Start();
+        await WaitUntilAsync(() => online.OnlinePeers.Contains("Offline") && online.ExpiredPeers.Count == 0);
+        Assert.Equal(["Newcomer", "Offline", "Online"], online.KnownPeers);
+    }
+
+    [Fact]
+    public async Task HubOmitsAgedExpiryRecordsFromPresenceMessagesBeforeCleanup()
+    {
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch);
+        var knownNodes = new KnownNodeList(timeProvider: clock);
+        knownNodes.Add(["Old peer"]);
+        clock.Now += TimeSpan.FromDays(11);
+        Assert.True(knownNodes.Prune(TimeSpan.FromDays(10), []));
+        await using var hub = await TestHubServer.StartAsync(knownNodes);
+        await using var observer = new HubMeshNode(hub.WebSocketUri, "Observer", null, AnswerTask);
+        observer.Start();
+        await WaitUntilAsync(() => observer.State == MeshConnectionState.Connected);
+        Assert.Equal(["Old peer"], observer.ExpiredPeers);
+
+        clock.Now += TimeSpan.FromHours(8) + TimeSpan.FromMinutes(1);
+        await using var newcomer = new HubMeshNode(hub.WebSocketUri, "Newcomer", null, AnswerTask);
+        newcomer.Start();
+        await WaitUntilAsync(() => newcomer.State == MeshConnectionState.Connected);
+        Assert.Empty(newcomer.ExpiredPeers);
+        await WaitUntilAsync(() => observer.OnlinePeers.Contains("Newcomer") && observer.ExpiredPeers.Count == 0);
+    }
+
+    private static Task<RemoteTaskResult> AnswerTask(IncomingRemoteTask task, CancellationToken cancellationToken) =>
+        Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0));
+
     private static int NextTestPort()
     {
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
@@ -596,6 +849,8 @@ public sealed class MeshInfrastructureTests : IDisposable
     private sealed class TestHubServer(WebApplication app, Uri webSocketUri) : IAsyncDisposable
     {
         public Uri WebSocketUri { get; } = webSocketUri;
+
+        public MeshHubRouter Router => app.Services.GetRequiredService<MeshHubRouter>();
 
         public static async Task<TestHubServer> StartAsync(KnownNodeList? knownNodes = null)
         {

@@ -37,8 +37,25 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null, HubLogStore?
     public bool IsIdle => Volatile.Read(ref _messagesInFlight) == 0
         && _tasks.IsEmpty && _rpcs.IsEmpty && _streams.IsEmpty;
 
-    /// <summary>Every node that registered at least once, online or not.</summary>
+    /// <summary>Nodes that are online or within the offline retention window.</summary>
     public IReadOnlyList<string> KnownNodes => _knownNodes.Names;
+
+    internal async Task PruneKnownNodesAsync(CancellationToken cancellationToken)
+    {
+        await _membership.WaitAsync(cancellationToken);
+
+        try
+        {
+            if (_knownNodes.Prune(KnownNodeList.Retention, OnlineNodes))
+            {
+                await SendPeerSnapshotAsync(excludeNode: null, cancellationToken);
+            }
+        }
+        finally
+        {
+            _membership.Release();
+        }
+    }
 
     private IReadOnlyList<string> HubFeatures => logStore is null
         ? [MeshHubFeatures.StreamLanes]
@@ -84,13 +101,14 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null, HubLogStore?
                 if (added)
                 {
                     registeredName = nodeName;
-                    _knownNodes.Add([nodeName]);
+                    _knownNodes.RecordPresence(nodeName);
                     await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.Registered,
                                                                 new RegisteredPayload(nodeName,
                                                                                       OnlineNodes,
                                                                                       OnlinePeerInfos,
                                                                                       KnownNodes,
-                                                                                      HubFeatures)),
+                                                                                      HubFeatures,
+                                                                                      _knownNodes.ExpiredNames)),
                                             cancellationToken);
                 }
             }
@@ -148,7 +166,21 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null, HubLogStore?
         {
             if (registeredName is not null)
             {
-                if (_nodes.TryRemove(registeredName, out var removed))
+                ConnectedNode? removed;
+                await _membership.WaitAsync();
+                try
+                {
+                    if (_nodes.TryRemove(registeredName, out removed))
+                    {
+                        _knownNodes.Touch([registeredName]);
+                    }
+                }
+                finally
+                {
+                    _membership.Release();
+                }
+
+                if (removed is not null)
                 {
                     foreach (var lane in removed.Lanes.Values)
                     {
@@ -710,17 +742,26 @@ public sealed class MeshHubRouter(KnownNodeList? knownNodes = null, HubLogStore?
         await _membership.WaitAsync(cancellationToken);
         try
         {
-            var envelope = MeshEnvelope.Create(MeshMessageTypes.PeersUpdated,
-                                               new PeersUpdatedPayload(OnlineNodes, OnlinePeerInfos, KnownNodes));
-            var recipients = _nodes.Values
-                .Where(n => excludeNode is null || !string.Equals(n.Name, excludeNode, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            await Task.WhenAll(recipients.Select(n => TrySendAsync(n.Channel, envelope, cancellationToken)));
+            await SendPeerSnapshotAsync(excludeNode, cancellationToken);
         }
         finally
         {
             _membership.Release();
         }
+    }
+
+    private Task SendPeerSnapshotAsync(string? excludeNode, CancellationToken cancellationToken)
+    {
+        var envelope = MeshEnvelope.Create(MeshMessageTypes.PeersUpdated,
+                                           new PeersUpdatedPayload(OnlineNodes,
+                                                                   OnlinePeerInfos,
+                                                                   KnownNodes,
+                                                                   _knownNodes.ExpiredNames));
+        var recipients = _nodes.Values
+            .Where(n => excludeNode is null || !string.Equals(n.Name, excludeNode, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        return Task.WhenAll(recipients.Select(n => TrySendAsync(n.Channel, envelope, cancellationToken)));
     }
 
     private static async Task<bool> TrySendAsync(WebSocketJsonChannel channel,

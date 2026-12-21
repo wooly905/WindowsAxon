@@ -106,8 +106,11 @@ public partial class ChatViewModel : ObservableObject
         ? $"Chat with {peer}. Requests run on that computer."
         : "Enter what you want to do in Windows.";
 
-    /// <summary>Remote computers that have a conversation, online or not.</summary>
-    public IEnumerable<string> PeersWithConversation => peers.Values.Where(c => c.Messages.Count > 0).Select(c => c.Peer!);
+    internal IEnumerable<string> GetVisibleConversationPeers(IReadOnlySet<string> expiredPeers) =>
+        peers.Where(entry => entry.Value.Unread > 0
+            || ReferenceEquals(entry.Value, Active)
+            || (entry.Value.Messages.Count > 0 && !expiredPeers.Contains(entry.Key)))
+            .Select(entry => entry.Key);
 
     public int UnreadFor(string peer) => peers.TryGetValue(peer, out var conversation) ? conversation.Unread : 0;
 

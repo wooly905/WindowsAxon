@@ -24,8 +24,9 @@ public sealed partial class MainWindow
 
         var self = _service.EffectiveMeshNodeName;
         var online = peers.Where(p => !IsSelf(p)).ToList();
+        var expired = _service.ExpiredPeers.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var offline = _service.KnownPeers
-            .Concat(ViewModel.PeersWithConversation)
+            .Concat(ViewModel.GetVisibleConversationPeers(expired))
             .Where(p => !IsSelf(p)
                 && !online.Contains(p, StringComparer.OrdinalIgnoreCase)
                 && !_service.IsKnownPeerOnline(p))

@@ -35,7 +35,7 @@ public sealed partial class PeerMeshNode : IMeshNode
     private readonly Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> _incomingHandler;
     private readonly PeerMeshOptions _options;
     private readonly KnownNodeList _knownPeers;
-    private volatile bool _disposing;
+    private bool _disposing;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ConcurrentDictionary<string, DiscoveredPeer> _discovered = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Func<IncomingRpc, CancellationToken, Task<RpcResult>>> _rpcHandlers = new(StringComparer.OrdinalIgnoreCase);
@@ -1335,8 +1335,16 @@ public sealed partial class PeerMeshNode : IMeshNode
         {
             ForgetRaftEndpoint(beacon.InstanceId);
 
-            if (_discovered.TryRemove(beacon.InstanceId, out _))
+            if (_discovered.TryRemove(beacon.InstanceId, out var leavingPeer))
             {
+                lock (_peersLock)
+                {
+                    if (!_disposing)
+                    {
+                        _knownPeers.Touch([leavingPeer.RawNodeName]);
+                    }
+                }
+
                 RebuildPeerSnapshot();
             }
 
@@ -1353,9 +1361,9 @@ public sealed partial class PeerMeshNode : IMeshNode
         var firstSeen = isNew ? now : existing!.FirstSeenUtc;
         var peer = new DiscoveredPeer(beacon.InstanceId, trimmedName, normalizedAddress, beacon.TcpPort, caps, firstSeen, now);
 
-        var changed = isNew
-                      || !string.Equals(existing!.RawNodeName, peer.RawNodeName, StringComparison.Ordinal)
-                      || !existing.Address.Equals(peer.Address)
+        var nameChanged = isNew || !string.Equals(existing!.RawNodeName, trimmedName, StringComparison.Ordinal);
+        var changed = nameChanged
+                      || !existing!.Address.Equals(peer.Address)
                       || existing.TcpPort != peer.TcpPort
                       || !existing.Capabilities.Services.SequenceEqual(peer.Capabilities.Services, StringComparer.OrdinalIgnoreCase);
 
@@ -1364,10 +1372,12 @@ public sealed partial class PeerMeshNode : IMeshNode
 
         if (changed)
         {
-            // A node that is shutting down must not add peers to a list the next node may reuse.
-            if (!_disposing)
+            lock (_peersLock)
             {
-                _knownPeers.Add([trimmedName]);
+                if (!_disposing && nameChanged)
+                {
+                    _knownPeers.RecordPresence(trimmedName);
+                }
             }
 
             RebuildPeerSnapshot();
@@ -1387,6 +1397,9 @@ public sealed partial class PeerMeshNode : IMeshNode
 
     private async Task ReapStalePeersLoopAsync(CancellationToken cancellationToken)
     {
+        // Give online peers a discovery window before expiring saved names after a restart.
+        var nextPrune = Environment.TickCount64 + (long)_options.PeerTimeout.TotalMilliseconds;
+
         while (!cancellationToken.IsCancellationRequested)
         {
             try
@@ -1399,19 +1412,41 @@ public sealed partial class PeerMeshNode : IMeshNode
             }
 
             var cutoff = DateTimeOffset.UtcNow - _options.PeerTimeout;
-            var removedAny = false;
+            List<string>? disconnected = null;
+
             foreach (var (id, peer) in _discovered)
             {
-                if (peer.LastSeenUtc < cutoff && _discovered.TryRemove(id, out _))
+                if (peer.LastSeenUtc < cutoff && _discovered.TryRemove(KeyValuePair.Create(id, peer)))
                 {
                     ForgetRaftEndpoint(id);
-                    removedAny = true;
+                    (disconnected ??= []).Add(peer.RawNodeName);
                 }
             }
 
-            if (removedAny)
+            var knownPeersChanged = false;
+            var nowTicks = Environment.TickCount64;
+
+            lock (_peersLock)
             {
-                RebuildPeerSnapshot();
+                if (!_disposing)
+                {
+                    if (disconnected is not null)
+                    {
+                        _knownPeers.Touch(disconnected);
+                    }
+
+                    if (nowTicks >= nextPrune)
+                    {
+                        knownPeersChanged = _knownPeers.Prune(KnownNodeList.Retention,
+                                                              _discovered.Values.Select(peer => peer.RawNodeName));
+                        nextPrune = nowTicks + (long)KnownNodeList.PruneInterval.TotalMilliseconds;
+                    }
+                }
+            }
+
+            if (disconnected is not null || knownPeersChanged)
+            {
+                RebuildPeerSnapshot(notifyAlways: knownPeersChanged);
             }
         }
     }
@@ -1599,7 +1634,12 @@ public sealed partial class PeerMeshNode : IMeshNode
 
     public async ValueTask DisposeAsync()
     {
-        _disposing = true;
+        // Finish known-peer writes before the caller can clear the shared list.
+        lock (_peersLock)
+        {
+            _disposing = true;
+        }
+
         if (_started && _udpSender is not null)
         {
             using var leaveCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));

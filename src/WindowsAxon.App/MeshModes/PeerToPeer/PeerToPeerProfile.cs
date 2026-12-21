@@ -14,6 +14,8 @@ internal sealed class PeerToPeerProfile(string knownPeersPath, Action<string> on
     /// <summary>The local list of peers seen on the LAN, kept while the node is stopped.</summary>
     public IReadOnlyList<string> KnownPeers => _knownPeers.Names;
 
+    public IReadOnlyList<string> ExpiredPeers => _knownPeers.ExpiredNames;
+
     public IMeshNode CreateNode(MeshSettings mesh,
                                 WindowsSecretStore secrets,
                                 Func<IncomingRemoteTask, CancellationToken, Task<RemoteTaskResult>> incomingHandler,

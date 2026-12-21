@@ -46,6 +46,7 @@ public sealed class HubMeshNode : IMeshNode
     private volatile IReadOnlyList<string> _peers = [];
     private volatile IReadOnlyList<PeerInfo> _peerInfos = [];
     private volatile IReadOnlyList<string> _knownPeers = [];
+    private volatile IReadOnlyList<string> _expiredPeers = [];
     private MeshConnectionState _state = MeshConnectionState.Disconnected;
     private string _statusMessage = "Disconnected";
 
@@ -95,6 +96,8 @@ public sealed class HubMeshNode : IMeshNode
 
     /// <summary>The hub's list of every node that joined at least once. It stays after the connection is lost.</summary>
     public IReadOnlyList<string> KnownPeers => _knownPeers;
+
+    public IReadOnlyList<string> ExpiredPeers => _expiredPeers;
 
     public event Action<IReadOnlyList<string>>? PeersChanged;
 
@@ -355,7 +358,7 @@ public sealed class HubMeshNode : IMeshNode
                 }
 
                 attempt = 0;
-                UpdatePeers(reg.Peers, reg.PeerInfos, reg.KnownNodes);
+                UpdatePeers(reg.Peers, reg.PeerInfos, reg.KnownNodes, reg.ExpiredNodes);
                 UpdateState(MeshConnectionState.Connected, $"Connected as '{reg.NodeName}' ({reg.Peers.Count} online)");
 
                 _hubHasLanes = reg.Features?.Contains(MeshHubFeatures.StreamLanes, StringComparer.OrdinalIgnoreCase)
@@ -402,7 +405,7 @@ public sealed class HubMeshNode : IMeshNode
                 logsCts?.Dispose();
                 _channel = null;
                 FailAllInFlight("Connection to mesh hub was lost.");
-                UpdatePeers([], []);
+                UpdatePeers([], [], _knownPeers, _expiredPeers);
             }
 
             if (cancellationToken.IsCancellationRequested)
@@ -565,7 +568,7 @@ public sealed class HubMeshNode : IMeshNode
                 case MeshMessageTypes.PeersUpdated:
                     if (envelope.DeserializePayload<PeersUpdatedPayload>() is { } peers)
                     {
-                        UpdatePeers(peers.Peers, peers.PeerInfos, peers.KnownNodes);
+                        UpdatePeers(peers.Peers, peers.PeerInfos, peers.KnownNodes, peers.ExpiredNodes);
                         UpdateState(MeshConnectionState.Connected, $"Connected as '{_nodeName}' ({peers.Peers.Count} online)");
                     }
                     break;
@@ -1065,7 +1068,10 @@ public sealed class HubMeshNode : IMeshNode
         }
     }
 
-    private void UpdatePeers(IReadOnlyList<string> peers, IReadOnlyList<PeerInfo>? peerInfos, IReadOnlyList<string>? knownPeers = null)
+    private void UpdatePeers(IReadOnlyList<string> peers,
+                             IReadOnlyList<PeerInfo>? peerInfos,
+                             IReadOnlyList<string>? knownPeers,
+                             IReadOnlyList<string>? expiredPeers)
     {
         _peers = peers;
         _peerInfos = peerInfos is { Count: > 0 }
@@ -1073,6 +1079,7 @@ public sealed class HubMeshNode : IMeshNode
             : [.. peers.Select(p => new PeerInfo(p, p, PeerCapabilities.Default))];
         // An older hub sends no known list, so the client keeps every peer it saw online.
         _knownPeers = knownPeers ?? [.. _knownPeers.Union(peers, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+        _expiredPeers = expiredPeers ?? [];
         PeersChanged?.Invoke(peers);
         PeerInfosChanged?.Invoke(_peerInfos);
     }

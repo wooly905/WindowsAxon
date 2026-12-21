@@ -76,9 +76,13 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         ViewModel.UnreadChanged += () => DispatcherQueue.TryEnqueue(() => RefreshOnlinePeers(_service.OnlinePeers));
         ViewModel.PropertyChanged += (_, e) =>
         {
-            // Deferred so the x:Bind IsEnabled update re-enables the TextBox first.
-            if (e.PropertyName == nameof(ChatViewModel.IsBusy) && !ViewModel.IsBusy)
+            if (e.PropertyName == nameof(ChatViewModel.ActivePeer))
             {
+                DispatcherQueue.TryEnqueue(() => RefreshOnlinePeers(_service.OnlinePeers));
+            }
+            else if (e.PropertyName == nameof(ChatViewModel.IsBusy) && !ViewModel.IsBusy)
+            {
+                // Deferred so the x:Bind IsEnabled update re-enables the TextBox first.
                 DispatcherQueue.TryEnqueue(() => CommandInput.Focus(FocusState.Programmatic));
             }
         };
