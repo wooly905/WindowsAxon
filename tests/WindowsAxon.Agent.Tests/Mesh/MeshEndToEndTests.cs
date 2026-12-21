@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -159,6 +160,122 @@ public sealed class MeshEndToEndTests
         Assert.Contains("disk_get_usage", toolsObserved);
         Assert.NotNull(observedApproval);
         Assert.Equal("fs_delete", observedApproval.ToolName);
+    }
+
+    [Fact]
+    public async Task TaskEndClosesTheCallersOpenApprovalPrompt()
+    {
+        var promptOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var hub = await TestHubServer.StartAsync(token: null);
+        await using var nodeA = new HubMeshNode(hub.WebSocketUri,
+                                                "Computer A",
+                                                null,
+                                                (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "unused", 0)));
+        await using var nodeB = new HubMeshNode(hub.WebSocketUri,
+                                                "Computer B",
+                                                null,
+                                                async (task, ct) =>
+                                                 {
+                                                     // Asks the caller, then stops before the answer, as when the user on B presses Stop.
+                                                     _ = task.RequestApprovalAsync(new TaskApprovalRequestPayload(task.TaskId,
+                                                                                                                  Guid.NewGuid().ToString("N"),
+                                                                                                                  "script_run",
+                                                                                                                  "{}",
+                                                                                                                  "Run the script?",
+                                                                                                                  false),
+                                                                                   ct);
+                                                     await promptOpened.Task.WaitAsync(ct);
+                                                     return new RemoteTaskResult(RemoteRunStatus.Cancelled, "The user on Computer B stopped this request.", 1);
+                                                 });
+        nodeA.Start();
+        nodeB.Start();
+        await WaitUntilAsync(() => nodeA.OnlinePeers.Contains("Computer B") && nodeB.OnlinePeers.Contains("Computer A"));
+        var ct = TestContext.Current.CancellationToken;
+        var result = await nodeA.RunRemoteTaskAsync("Computer B",
+                                                    "run the script",
+                                                    "conv-stop",
+                                                    false,
+                                                    _ => { },
+                                                    async (_, token) =>
+                                                    {
+                                                        promptOpened.TrySetResult();
+                                                        try
+                                                        {
+                                                            await Task.Delay(Timeout.Infinite, token);
+                                                        }
+                                                        catch (OperationCanceledException)
+                                                        {
+                                                            promptClosed.TrySetResult();
+                                                            throw;
+                                                        }
+
+                                                        return RemoteApprovalAnswer.Allow;
+                                                    },
+                                                    ct);
+
+        Assert.Equal(RemoteRunStatus.Cancelled, result.Status);
+        await promptClosed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    [Fact]
+    public async Task HubRpcCancellationIsHonoredWhenItFollowsTheRequestImmediately()
+    {
+        const int requestCount = 32;
+        const string approvalTopic = "agent.approval";
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var received = new TaskCompletionSource<RpcResponsePayload[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var hub = await TestHubServer.StartAsync(null, async (socket, connectionToken) =>
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, connectionToken);
+            var token = linked.Token;
+            using var channel = new WebSocketJsonChannel(socket);
+            try
+            {
+                Assert.Equal(MeshMessageTypes.Register, (await channel.ReceiveAsync(token))?.Type);
+                await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.Registered,
+                                                            new RegisteredPayload("Caller", ["Worker"])), token);
+                for (var index = 0; index < requestCount; index++)
+                {
+                    var id = $"approval-{index}";
+                    var request = new RpcRequestPayload(id, "Worker", "Caller", approvalTopic,
+                                                       MeshEnvelope.EmptyObject, id, 0);
+                    await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.RpcRequest, request), token);
+                    await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.RpcCancel,
+                                                                new RpcCancelPayload(id)), token);
+                }
+
+                var responses = new RpcResponsePayload[requestCount];
+                for (var index = 0; index < responses.Length; index++)
+                {
+                    responses[index] = Assert.IsType<RpcResponsePayload>(
+                        (await channel.ReceiveAsync(token))?.DeserializePayload<RpcResponsePayload>());
+                }
+
+                received.TrySetResult(responses);
+            }
+            catch (Exception ex)
+            {
+                received.TrySetException(ex);
+            }
+        });
+        await using var caller = new HubMeshNode(hub.WebSocketUri, "Caller", null,
+            (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "unused", 0)));
+        caller.RegisterRpcHandler(approvalTopic, async (_, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return RpcResult.Ok(MeshEnvelope.EmptyObject);
+        });
+        caller.Start();
+
+        var responses = await received.Task.WaitAsync(deadline.Token);
+        Assert.All(responses, response =>
+        {
+            Assert.False(response.Success);
+            Assert.Equal("Cancelled.", response.Error);
+        });
+        Assert.Equal(requestCount, responses.Select(response => response.CorrelationId).Distinct().Count());
     }
 
     [Fact]
@@ -340,7 +457,9 @@ public sealed class MeshEndToEndTests
     {
         public Uri WebSocketUri { get; } = webSocketUri;
 
-        public static async Task<TestHubServer> StartAsync(string? token)
+        public static async Task<TestHubServer> StartAsync(
+            string? token,
+            Func<WebSocket, CancellationToken, Task>? handleConnection = null)
         {
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
@@ -370,7 +489,7 @@ public sealed class MeshEndToEndTests
                 }
 
                 using var socket = await context.WebSockets.AcceptWebSocketAsync();
-                await router.HandleConnectionAsync(socket, context.RequestAborted);
+                await (handleConnection ?? router.HandleConnectionAsync)(socket, context.RequestAborted);
             });
 
             await app.StartAsync();

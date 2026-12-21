@@ -100,6 +100,188 @@ public sealed class RemoteConversationSessionTests
     }
 
     [Fact]
+    public async Task ReceiverCanStopAnIncomingRequestWhileItsModelIsStarting()
+    {
+        using var service = CreateService(out var tempDir);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var starting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activity = new List<bool>();
+        service.RemoteTaskActivityChanged += () => activity.Add(service.IsRemoteTaskRunning);
+        service.RemoteModelFactory = async token =>
+        {
+            starting.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException("Unreachable.");
+        };
+
+        var run = service.HandleIncomingRemoteTaskAsync(
+            new IncomingRemoteTask("task-1",
+                                   "Computer A",
+                                   "wait",
+                                   "conv-starting",
+                                   ForceNewRequest: false,
+                                   _ => { },
+                                   (_, _) => Task.FromResult(RemoteApprovalAnswer.Deny)),
+            deadline.Token);
+        try
+        {
+            await starting.Task.WaitAsync(deadline.Token);
+            Assert.Equal([true], activity);
+
+            await service.StopRemoteTasksAsync(null);
+            Assert.Equal(RemoteRunStatus.Cancelled, (await run.WaitAsync(deadline.Token)).Status);
+            Assert.Equal([true, false], activity);
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            await run;
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StopAllCancelsEveryRequestBeforeWaitingForCleanup()
+    {
+        using var service = CreateService(out var tempDir);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bothCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var cancelled = 0;
+        service.RemoteModelFactory = async token =>
+        {
+            using var registration = token.Register(() =>
+            {
+                if (Interlocked.Increment(ref cancelled) == 2)
+                {
+                    bothCancelled.TrySetResult();
+                }
+
+                releaseCleanup.Task.GetAwaiter().GetResult();
+            });
+            if (Interlocked.Increment(ref started) == 2)
+            {
+                bothStarted.TrySetResult();
+            }
+
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException("Unreachable.");
+        };
+
+        Task<RemoteTaskResult> StartRequest(string node) => service.HandleIncomingRemoteTaskAsync(
+            new IncomingRemoteTask(node,
+                                   node,
+                                   "wait",
+                                   node,
+                                   ForceNewRequest: false,
+                                   _ => { },
+                                   (_, _) => Task.FromResult(RemoteApprovalAnswer.Deny)),
+            deadline.Token);
+
+        var runs = Task.WhenAll(StartRequest("Computer A"), StartRequest("Computer B"));
+        Task stop = Task.CompletedTask;
+        try
+        {
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            stop = service.StopRemoteTasksAsync(null);
+            await bothCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+
+            releaseCleanup.TrySetResult();
+            Assert.All(await runs.WaitAsync(TimeSpan.FromSeconds(5), Ct),
+                       result => Assert.Equal(RemoteRunStatus.Cancelled, result.Status));
+        }
+        finally
+        {
+            releaseCleanup.TrySetResult();
+            await stop;
+            await deadline.CancelAsync();
+            try
+            {
+                await runs;
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+            }
+
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StopRemoteTasksStopsOnlyTheRequestsFromThatComputer()
+    {
+        using var service = CreateService(out var tempDir);
+        try
+        {
+            var model = new BlockingChatClient();
+            service.RemoteModelFactory = _ => Task.FromResult<IChatClient>(model);
+
+            var run = service.HandleIncomingRemoteTaskAsync(
+                new IncomingRemoteTask("task-1",
+                                       "Computer A",
+                                       "wait",
+                                       "conv-stop",
+                                       ForceNewRequest: false,
+                                       _ => { },
+                                       (_, _) => Task.FromResult(RemoteApprovalAnswer.Deny)),
+                Ct);
+            await model.Started.WaitAsync(Ct);
+
+            await service.StopRemoteTasksAsync("Computer B");
+            await Task.Delay(200, Ct);
+            Assert.False(run.IsCompleted);
+
+            await service.StopRemoteTasksAsync("Computer A");
+            var result = await run.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+            Assert.Equal(RemoteRunStatus.Cancelled, result.Status);
+            Assert.True(result.StoppedByUser);
+            Assert.Contains("stopped this request", result.Text);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private sealed class BlockingChatClient : IChatClient
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+                                                         ChatOptions? options = null,
+                                                         CancellationToken cancellationToken = default)
+        {
+            _started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("Unreachable.");
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+                                                                                    ChatOptions? options = null,
+                                                                                    [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            _started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            yield break;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+
+    [Fact]
     public async Task SavedRemoteSessionContinuesInANewService()
     {
         using var first = CreateService(out var firstDir);

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WindowsAxon.Mesh;
 
@@ -13,7 +14,10 @@ public sealed record PeerTaskOutcome(string StepId,
                                      int Steps,
                                      string? Error = null,
                                      string? JobId = null,
-                                     string? TraceId = null);
+                                     string? TraceId = null)
+{
+    internal bool StoppedByUser { get; init; }
+}
 
 public sealed record MapTaskSpec(string ShardId, string Prompt, string? PreferredNode = null);
 
@@ -113,7 +117,10 @@ public sealed class MeshOrchestrator
                                                parsed.Steps,
                                                ok ? null : parsed.Text,
                                                jobId,
-                                               callCtx.TraceId);
+                                               callCtx.TraceId)
+                    {
+                        StoppedByUser = parsed.StoppedByUser
+                    };
                 }
             }
 
@@ -219,7 +226,10 @@ public sealed class MeshOrchestrator
             : initialWorkers[index % initialWorkers.Count];
 
         var outcome = await RunStepAsync(primary, shard.Prompt, shardId, rootCtx, onProgress, cancellationToken);
-        if (outcome.Success || !retryFailedShards || cancellationToken.IsCancellationRequested)
+        if (outcome.Success
+            || outcome.StoppedByUser
+            || !retryFailedShards
+            || cancellationToken.IsCancellationRequested)
         {
             return outcome;
         }
@@ -299,7 +309,10 @@ public sealed class MeshOrchestrator
             (approvalReq, ct) => ForwardApprovalToCallerAsync(job.CallContext.CallerNode, job.CallContext.TraceId, approvalReq, ct));
 
         var result = await _taskHandler(incoming, cancellationToken);
-        return JsonSerializer.SerializeToElement(new AgentJobResponse(result.Status, result.Text, result.Steps),
+        return JsonSerializer.SerializeToElement(new AgentJobResponse(result.Status,
+                                                                      result.Text,
+                                                                      result.Steps,
+                                                                      result.StoppedByUser),
                                                  MeshEnvelope.JsonOptions);
     }
 
@@ -340,7 +353,11 @@ public sealed class MeshOrchestrator
 
     private sealed record AgentJobRequest(string Prompt, string CallerNode);
 
-    private sealed record AgentJobResponse(RemoteRunStatus Status, string Text, int Steps);
+    private sealed record AgentJobResponse(
+        RemoteRunStatus Status,
+        string Text,
+        int Steps,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool StoppedByUser = false);
 
     private sealed record ApprovalRpcResponse(RemoteApprovalAnswer Answer);
 }

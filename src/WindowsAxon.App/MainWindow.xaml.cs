@@ -51,17 +51,6 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
             _service.RestoreRemoteAgents(remoteAgents);
         }
 
-        string? settingsError = null;
-        try
-        {
-            _service.LoadSettings();
-            _service.StartMesh();
-        }
-        catch (Exception)
-        {
-            settingsError = "Could not load settings. Open Settings to configure the model.";
-        }
-
         ViewModel = new ChatViewModel(_service);
         _service.EmergencyStopRequested += () => DispatcherQueue.TryEnqueue(() => ViewModel.SendCommand.Cancel());
         _service.InputActiveChanged += active => DispatcherQueue.TryEnqueue(() => InputBanner.Visibility = active ? Visibility.Visible : Visibility.Collapsed);
@@ -70,6 +59,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         _service.Notice += message => DispatcherQueue.TryEnqueue(() => ViewModel.AddEvent(message));
         _service.PeersChanged += peers => DispatcherQueue.TryEnqueue(() => RefreshOnlinePeers(peers));
         _service.MeshStateChanged += (_, _) => DispatcherQueue.TryEnqueue(RefreshMeshStatus);
+        _service.RemoteTaskActivityChanged += () => DispatcherQueue.TryEnqueue(ViewModel.RefreshIncomingActivity);
         _service.RemoteRequestReceived += (caller, prompt) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteRequest(caller, prompt));
         _service.RemoteToolStarted += (caller, tool, summary) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteTool(caller, tool, summary));
         _service.RemoteToolFailed += (caller, tool, error) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowRemoteToolFailed(caller, tool, error));
@@ -92,9 +82,14 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
                 DispatcherQueue.TryEnqueue(() => CommandInput.Focus(FocusState.Programmatic));
             }
         };
-        if (settingsError is not null)
+        try
         {
-            ViewModel.Status = settingsError;
+            _service.LoadSettings();
+            _service.StartMesh();
+        }
+        catch (Exception)
+        {
+            ViewModel.Status = "Could not load settings. Open Settings to configure the model.";
         }
 
         InitializeComponent();

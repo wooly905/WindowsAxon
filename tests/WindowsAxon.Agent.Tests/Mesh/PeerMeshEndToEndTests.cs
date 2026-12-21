@@ -404,6 +404,62 @@ public sealed class PeerMeshEndToEndTests
     }
 
     [Fact]
+    public async Task TaskEndClosesTheCallersOpenApprovalPrompt()
+    {
+        var promptOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = CreateTestOptions(NextTestPort());
+        await using var nodeA = new PeerMeshNode("Computer A",
+                                                 "team-secret-key",
+                                                 (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "unused", 0)),
+                                                 options);
+        await using var nodeB = new PeerMeshNode("Computer B",
+                                                 "team-secret-key",
+                                                 async (task, ct) =>
+                                                 {
+                                                     // Asks the caller, then stops before the answer, as when the user on B presses Stop.
+                                                     _ = task.RequestApprovalAsync(new TaskApprovalRequestPayload(task.TaskId,
+                                                                                                                  Guid.NewGuid().ToString("N"),
+                                                                                                                  "script_run",
+                                                                                                                  "{}",
+                                                                                                                  "Run the script?",
+                                                                                                                  false),
+                                                                                   ct);
+                                                     await promptOpened.Task.WaitAsync(ct);
+                                                     return new RemoteTaskResult(RemoteRunStatus.Cancelled, "The user on Computer B stopped this request.", 1);
+                                                 },
+                                                 options);
+        nodeA.Start();
+        nodeB.Start();
+        await WaitUntilAsync(() => nodeA.OnlinePeers.Contains("Computer B") && nodeB.OnlinePeers.Contains("Computer A"));
+        var ct = TestContext.Current.CancellationToken;
+        var result = await nodeA.RunRemoteTaskAsync("Computer B",
+                                                    "run the script",
+                                                    "conv-stop",
+                                                    false,
+                                                    _ => { },
+                                                    async (_, token) =>
+                                                    {
+                                                        promptOpened.TrySetResult();
+                                                        try
+                                                        {
+                                                            await Task.Delay(Timeout.Infinite, token);
+                                                        }
+                                                        catch (OperationCanceledException)
+                                                        {
+                                                            promptClosed.TrySetResult();
+                                                            throw;
+                                                        }
+
+                                                        return RemoteApprovalAnswer.Allow;
+                                                    },
+                                                    ct);
+
+        Assert.Equal(RemoteRunStatus.Cancelled, result.Status);
+        await promptClosed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    [Fact]
     public async Task DifferentPairKeyDoesNotDiscoverAndRejectsDirectConnection()
     {
         var port = NextTestPort();

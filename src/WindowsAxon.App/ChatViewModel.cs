@@ -303,6 +303,15 @@ public partial class ChatViewModel : ObservableObject
 
     public void AddEvent(string text) => Add(Active, "", text, MessageKind.Event);
 
+    /// <summary>True while this computer handles a request from another computer.</summary>
+    public bool CanStopIncoming => service.IsRemoteTaskRunning;
+
+    internal void RefreshIncomingActivity() => OnPropertyChanged(nameof(CanStopIncoming));
+
+    /// <summary>Stops every request that other computers run on this computer.</summary>
+    [RelayCommand]
+    private Task StopIncomingAsync() => service.StopRemoteTasksAsync(null);
+
     public void ShowRemoteRequest(string callerNode, string prompt)
     {
         var conversation = For(callerNode);

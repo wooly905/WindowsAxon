@@ -148,6 +148,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     public event Action<MeshConnectionState, string>? MeshStateChanged;
 
+    public event Action? RemoteTaskActivityChanged;
+
     public event Action<string, string>? RemoteRequestReceived;
 
     public event Action<string, string, string>? RemoteToolStarted;
@@ -265,7 +267,7 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     private bool _forceNewRequest;
     private JsonElement? _pendingLocalAgent;
-    private int _remoteTasksRunning;
+    private readonly Dictionary<CancellationTokenSource, RemoteTaskStop> _remoteTaskStops = new();
 
     // Stdio MCP servers that the user allowed to start, by server, command, and arguments. Kept until the app exits.
     // Remote sessions run on other threads, so local and remote runs can check this set at the same time.
@@ -634,7 +636,16 @@ appTools,
     }
 
     /// <summary>True while this computer runs a request for another computer.</summary>
-    public bool IsRemoteTaskRunning => Volatile.Read(ref _remoteTasksRunning) > 0;
+    public bool IsRemoteTaskRunning
+    {
+        get
+        {
+            lock (_remoteTaskStops)
+            {
+                return _remoteTaskStops.Count > 0;
+            }
+        }
+    }
 
     public void NewChat()
     {
@@ -1242,24 +1253,92 @@ appTools,
                                              task.ReportProgress,
                                              task.RequestApprovalAsync);
 
-        return TrackRemoteTaskAsync(() => ExecuteOneShotRemoteTaskAsync(adapted, task.CallContext, cancellationToken));
+        return TrackRemoteTaskAsync(task.CallerNode,
+                                    token => ExecuteOneShotRemoteTaskAsync(adapted, task.CallContext, token),
+                                    cancellationToken);
     }
 
     internal Task<RemoteTaskResult> HandleIncomingRemoteTaskAsync(IncomingRemoteTask task,
                                                                   CancellationToken cancellationToken) =>
-        TrackRemoteTaskAsync(() => ExecutePersistentRemoteTaskAsync(task, null, cancellationToken));
+        TrackRemoteTaskAsync(task.CallerNode,
+                             token => ExecutePersistentRemoteTaskAsync(task, null, token),
+                             cancellationToken);
 
-    private async Task<RemoteTaskResult> TrackRemoteTaskAsync(Func<Task<RemoteTaskResult>> run)
+    /// <summary>Stops remote tasks from the specified computer, or all remote tasks when it is null.</summary>
+    public Task StopRemoteTasksAsync(string? callerNode)
     {
-        Interlocked.Increment(ref _remoteTasksRunning);
+        var cancellations = new List<Task>();
+        lock (_remoteTaskStops)
+        {
+            foreach (var (stop, task) in _remoteTaskStops)
+            {
+                if (callerNode is null || string.Equals(task.CallerNode, callerNode, StringComparison.OrdinalIgnoreCase))
+                {
+                    cancellations.Add(task.Cancellation ??= CancelRemoteTaskAsync(stop));
+                }
+            }
+        }
+
+        return Task.WhenAll(cancellations);
+    }
+
+    private async Task CancelRemoteTaskAsync(CancellationTokenSource stop)
+    {
         try
         {
-            return await run();
+            await stop.CancelAsync().ConfigureAwait(false);
+        }
+        catch (AggregateException ex)
+        {
+            RaiseNotice($"Could not finish stopping a remote request: {ex.GetBaseException().Message}");
+        }
+    }
+
+    private async Task<RemoteTaskResult> TrackRemoteTaskAsync(string callerNode,
+                                                              Func<CancellationToken, Task<RemoteTaskResult>> run,
+                                                              CancellationToken cancellationToken)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var task = new RemoteTaskStop(callerNode);
+        lock (_remoteTaskStops)
+        {
+            _remoteTaskStops.Add(stop, task);
+        }
+
+        var stoppedHere = new RemoteTaskResult(RemoteRunStatus.Cancelled,
+                                               $"The user on {EffectiveMeshNodeName} stopped this request.",
+                                               0)
+        {
+            StoppedByUser = true
+        };
+        try
+        {
+            RemoteTaskActivityChanged?.Invoke();
+            var result = await run(stop.Token);
+            return result.Status == RemoteRunStatus.Cancelled && StoppedHere()
+                ? stoppedHere with { Steps = result.Steps }
+                : result;
+        }
+        catch (OperationCanceledException) when (StoppedHere())
+        {
+            return stoppedHere;
         }
         finally
         {
-            Interlocked.Decrement(ref _remoteTasksRunning);
+            lock (_remoteTaskStops)
+            {
+                _remoteTaskStops.Remove(stop);
+            }
+
+            if (task.Cancellation is { } cancellation)
+            {
+                await cancellation.ConfigureAwait(false);
+            }
+
+            RemoteTaskActivityChanged?.Invoke();
         }
+
+        bool StoppedHere() => stop.IsCancellationRequested && !cancellationToken.IsCancellationRequested;
     }
 
     private async Task<RemoteTaskResult> ExecutePersistentRemoteTaskAsync(IncomingRemoteTask task,
@@ -1372,7 +1451,7 @@ appTools,
                                   windowTools,
                                   model,
                                   sessionId,
-                                  () => { },
+                                  () => _ = StopRemoteTasksAsync(null),
                                   _ => { },
                                   Settings.Chat.AllowedPrivateHosts,
                                   () => chatSettings.ContextWindow);
@@ -1585,6 +1664,13 @@ appTools,
         StopMesh();
         NewChat();
         _centralServer.Dispose();
+    }
+
+    private sealed class RemoteTaskStop(string callerNode)
+    {
+        public string CallerNode { get; } = callerNode;
+
+        public Task? Cancellation { get; set; }
     }
 
     private sealed class RemoteTaskBinding

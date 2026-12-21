@@ -1,6 +1,9 @@
 namespace WindowsAxon.Mesh;
 
-public sealed record RemoteTaskResult(RemoteRunStatus Status, string Text, int Steps);
+public sealed record RemoteTaskResult(RemoteRunStatus Status, string Text, int Steps)
+{
+    public bool StoppedByUser { get; init; }
+}
 
 public sealed record IncomingRemoteTask(string TaskId,
                                         string CallerNode,

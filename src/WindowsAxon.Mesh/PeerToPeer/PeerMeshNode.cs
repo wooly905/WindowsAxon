@@ -224,6 +224,9 @@ public sealed partial class PeerMeshNode : IMeshNode
                 _ = TrySendAsync(channel,
                                  MeshEnvelope.Create(MeshMessageTypes.TaskCancel, new TaskCancelPayload(taskId)),
                                  CancellationToken.None));
+            // Closes this task's open approval prompts when the task ends.
+            using var approvalCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var approvalToken = approvalCts.Token;
 
             try
             {
@@ -270,8 +273,8 @@ public sealed partial class PeerMeshNode : IMeshNode
                             if (envelope.DeserializePayload<TaskApprovalRequestPayload>() is { } req
                                 && string.Equals(req.TaskId, taskId, StringComparison.Ordinal))
                             {
-                                _ = Task.Run(() => HandleCallerApprovalAsync(channel, req, onApprovalRequested, cancellationToken),
-                                             CancellationToken.None);
+                                _ = Task.Run(() => HandleCallerApprovalAsync(channel, req, onApprovalRequested, approvalToken),
+                                             approvalToken);
                             }
                             break;
 
@@ -294,6 +297,10 @@ public sealed partial class PeerMeshNode : IMeshNode
             catch (Exception ex)
             {
                 return new RemoteTaskResult(RemoteRunStatus.Failed, $"Could not reach peer '{targetNode}': {ex.Message}", 0);
+            }
+            finally
+            {
+                await approvalCts.CancelAsync();
             }
         }
     }
@@ -625,6 +632,11 @@ public sealed partial class PeerMeshNode : IMeshNode
                                                         Func<TaskApprovalRequestPayload, CancellationToken, Task<RemoteApprovalAnswer>> onApprovalRequested,
                                                         CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
         RemoteApprovalAnswer answer;
         try
         {
@@ -638,7 +650,7 @@ public sealed partial class PeerMeshNode : IMeshNode
         await TrySendAsync(channel,
                            MeshEnvelope.Create(MeshMessageTypes.TaskApprovalResponse,
                                                new TaskApprovalResponsePayload(request.TaskId, request.ApprovalId, answer)),
-                           CancellationToken.None);
+                           cancellationToken);
     }
 
     private async Task AcceptTcpLoopAsync(CancellationToken cancellationToken)

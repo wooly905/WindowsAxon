@@ -205,8 +205,10 @@ public sealed class MeshOrchestratorTests : IDisposable
         Assert.Equal("mapped:part-1 | mapped:part-2", mrResult.ReduceOutcome.Text);
     }
 
-    [Fact]
-    public async Task MapReduceFailsOverShardToSurvivingWorkerWhenPrimaryFails()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MapReduceFailsOverShardToSurvivingWorkerWhenPrimaryFails(bool workerCancelled)
     {
         var port = NextTestPort();
         var options = CreateOptions(port);
@@ -227,7 +229,9 @@ public sealed class MeshOrchestratorTests : IDisposable
 
         _ = new MeshOrchestrator(flaky,
                                  jobsF,
-                                 (_, _) => throw new InvalidOperationException("Simulated worker crash"));
+                                  (_, _) => workerCancelled
+                                      ? Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Cancelled, "Worker shutting down.", 0))
+                                      : throw new InvalidOperationException("Simulated worker crash"));
 
         _ = new MeshOrchestrator(healthy,
                                  jobsH,
@@ -247,6 +251,62 @@ public sealed class MeshOrchestratorTests : IDisposable
         Assert.True(only.Success);
         Assert.Equal("HealthyWorker", only.TargetNode);
         Assert.Equal("ok:compute", only.Text);
+    }
+
+    [Fact]
+    public async Task MapReduceDoesNotRetryAShardThatTheWorkerStopped()
+    {
+        var port = NextTestPort();
+        var options = CreateOptions(port);
+        var ct = TestContext.Current.CancellationToken;
+
+        await using var master = new PeerMeshNode("Master", "stop-key", UnusedTask, options, FullCapabilities());
+        await using var stopped = new PeerMeshNode("StoppedWorker", "stop-key", UnusedTask, options, FullCapabilities());
+        await using var healthy = new PeerMeshNode("HealthyWorker", "stop-key", UnusedTask, options, FullCapabilities());
+
+        using var jobsM = new MeshJobService(master);
+        using var jobsS = new MeshJobService(stopped);
+        using var jobsH = new MeshJobService(healthy);
+
+        var orchM = new MeshOrchestrator(master,
+                                         jobsM,
+                                         (_, _) => Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, "", 0)),
+                                         pollInterval: TimeSpan.FromMilliseconds(25));
+
+        _ = new MeshOrchestrator(stopped,
+                                 jobsS,
+                                  (_, _) => Task.FromResult(
+                                      new RemoteTaskResult(RemoteRunStatus.Cancelled,
+                                                           "The user on StoppedWorker stopped this request.",
+                                                           1)
+                                      {
+                                          StoppedByUser = true
+                                      }));
+
+        var healthyRuns = 0;
+        _ = new MeshOrchestrator(healthy,
+                                 jobsH,
+                                 (task, _) =>
+                                 {
+                                     Interlocked.Increment(ref healthyRuns);
+                                     return Task.FromResult(new RemoteTaskResult(RemoteRunStatus.Answered, $"ok:{task.Prompt}", 1));
+                                 });
+
+        master.Start();
+        stopped.Start();
+        healthy.Start();
+        await WaitUntilAsync(() => master.OnlinePeers.Contains("StoppedWorker") && master.OnlinePeers.Contains("HealthyWorker"));
+
+        var result = await orchM.RunMapReduceAsync(
+            [new MapTaskSpec("s1", "compute", PreferredNode: "StoppedWorker")],
+            retryFailedShards: true,
+            cancellationToken: ct);
+
+        var only = Assert.Single(result.MapOutcomes);
+        Assert.False(only.Success);
+        Assert.Equal(RemoteRunStatus.Cancelled, only.Status);
+        Assert.Equal("StoppedWorker", only.TargetNode);
+        Assert.Equal(0, healthyRuns);
     }
 
     [Fact]

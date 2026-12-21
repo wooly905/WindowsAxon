@@ -145,7 +145,9 @@ public sealed class HubMeshNode : IMeshNode
         }
 
         var taskId = Guid.NewGuid().ToString("N");
-        var state = new OutgoingTaskState(onToolStarted, onApprovalRequested, cancellationToken);
+        // Closes this task's open approval prompts when the task ends.
+        using var approvalCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var state = new OutgoingTaskState(onToolStarted, onApprovalRequested, approvalCts.Token);
         _outgoing[taskId] = state;
 
         using var cancelRegistration = cancellationToken.Register(() =>
@@ -172,6 +174,7 @@ public sealed class HubMeshNode : IMeshNode
         finally
         {
             _outgoing.TryRemove(taskId, out _);
+            await approvalCts.CancelAsync();
         }
     }
 
@@ -617,7 +620,7 @@ public sealed class HubMeshNode : IMeshNode
                 case MeshMessageTypes.RpcRequest:
                     if (envelope.DeserializePayload<RpcRequestPayload>() is { } rpcReq)
                     {
-                        _ = Task.Run(() => HandleIncomingRpcAsync(channel, rpcReq, cancellationToken), cancellationToken);
+                        _ = HandleIncomingRpcAsync(channel, rpcReq, cancellationToken);
                     }
                     break;
 
@@ -633,7 +636,7 @@ public sealed class HubMeshNode : IMeshNode
                     if (envelope.DeserializePayload<RpcCancelPayload>() is { } rpcCancel
                         && _incomingRpcs.TryGetValue(rpcCancel.CorrelationId, out var rpcCts))
                     {
-                        rpcCts.Cancel();
+                        CancelIncomingRpc(rpcCts);
                     }
                     break;
 
@@ -739,10 +742,17 @@ public sealed class HubMeshNode : IMeshNode
         }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(connectionToken);
-        _incomingRpcs[request.CorrelationId] = cts;
+        if (!_incomingRpcs.TryAdd(request.CorrelationId, cts))
+        {
+            return;
+        }
+
         RpcResult result;
         try
         {
+            // Register before yielding so the receive loop can route the next cancellation.
+            await Task.Yield();
+            cts.Token.ThrowIfCancellationRequested();
             var incoming = new IncomingRpc(request.CorrelationId,
                                            request.Topic,
                                            request.Payload,
@@ -765,7 +775,7 @@ public sealed class HubMeshNode : IMeshNode
         }
         finally
         {
-            _incomingRpcs.TryRemove(request.CorrelationId, out _);
+            _incomingRpcs.TryRemove(new KeyValuePair<string, CancellationTokenSource>(request.CorrelationId, cts));
         }
 
         await TrySendAsync(channel,
@@ -998,7 +1008,7 @@ public sealed class HubMeshNode : IMeshNode
 
         foreach (var (_, cts) in _incomingRpcs)
         {
-            cts.Cancel();
+            CancelIncomingRpc(cts);
         }
 
         _incomingRpcs.Clear();
@@ -1040,6 +1050,18 @@ public sealed class HubMeshNode : IMeshNode
             {
                 stream.OnTransportFailure(reason);
             }
+        }
+    }
+
+    private static void CancelIncomingRpc(CancellationTokenSource cts)
+    {
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The RPC finished after the receive loop found its cancellation source.
         }
     }
 
