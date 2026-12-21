@@ -54,6 +54,8 @@ public sealed class PeerMeshEndToEndTests
         var services = new RaftService[3];
         var active = new bool[3];
 
+        string SnapshotPath(int index) => Path.Combine(folder, voters[index], "raft.snapshot");
+
         void CreateVoter(int index)
         {
             nodes[index] = new PeerMeshNode($"Snapshot {index}",
@@ -71,6 +73,27 @@ public sealed class PeerMeshEndToEndTests
             active[index] = true;
         }
 
+        static async Task<PublishLatestResponse> PublishWithLeaderAsync(RaftService publisher,
+                                                                        int value,
+                                                                        CancellationToken cancellationToken)
+        {
+            var payload = JsonSerializer.SerializeToElement(value);
+
+            while (true)
+            {
+                var response = await publisher.PublishAsync(payload, cancellationToken);
+
+                if (response.Error != "NO_LEADER")
+                {
+                    Assert.True(response.Success, response.Error);
+
+                    return response;
+                }
+
+                await Task.Delay(50, cancellationToken);
+            }
+        }
+
         try
         {
             for (var i = 0; i < 3; i++)
@@ -78,9 +101,20 @@ public sealed class PeerMeshEndToEndTests
                 CreateVoter(i);
             }
 
-            await WaitUntilAsync(() => services.Count(service => service.IsReady) == 1,
+            var leader = -1;
+            await WaitUntilAsync(() =>
+            {
+                leader = Array.FindIndex(services, service => service.IsReady);
+
+                return leader >= 0;
+            }, timeoutMs: 15000);
+            var publisher = services[leader];
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(45));
+            var checkpoint = await PublishWithLeaderAsync(publisher, -1, deadline.Token);
+            await WaitUntilAsync(() => services.All(service => service.LastApplied >= checkpoint.Index),
                                  timeoutMs: 15000);
-            var leader = Array.FindIndex(services, service => service.IsReady);
+
             var lagging = (leader + 1) % 3;
             await services[lagging].DisposeAsync();
             await nodes[lagging].DisposeAsync();
@@ -89,14 +123,14 @@ public sealed class PeerMeshEndToEndTests
 
             for (var value = 0; value < 70; value++)
             {
-                published = await services[leader].PublishAsync(JsonSerializer.SerializeToElement(value),
-                                                                 TestContext.Current.CancellationToken);
-                Assert.True(published.Success, published.Error);
+                published = await PublishWithLeaderAsync(publisher, value, deadline.Token);
             }
 
-            Assert.True(File.Exists(Path.Combine(folder, voters[leader], "raft.snapshot")));
+            // Either remaining voter can lead the snapshot transfer after a new election.
+            await WaitUntilAsync(() => Enumerable.Range(0, voters.Length).Where(index => active[index])
+                .All(index => File.Exists(SnapshotPath(index))), timeoutMs: 15000);
             CreateVoter(lagging);
-            var snapshotPath = Path.Combine(folder, voters[lagging], "raft.snapshot");
+            var snapshotPath = SnapshotPath(lagging);
             await WaitUntilAsync(() => services[lagging].LastApplied >= published.Index
                                        && File.Exists(snapshotPath),
                                  timeoutMs: 20000);

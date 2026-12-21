@@ -802,17 +802,43 @@ public sealed class MeshInfrastructureTests : IDisposable
         clock.Now += TimeSpan.FromDays(11);
         Assert.True(knownNodes.Prune(TimeSpan.FromDays(10), []));
         await using var hub = await TestHubServer.StartAsync(knownNodes);
-        await using var observer = new HubMeshNode(hub.WebSocketUri, "Observer", null, AnswerTask);
-        observer.Start();
-        await WaitUntilAsync(() => observer.State == MeshConnectionState.Connected);
-        Assert.Equal(["Old peer"], observer.ExpiredPeers);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        var ct = deadline.Token;
+
+        async Task<RegisteredPayload> RegisterAsync(WebSocketJsonChannel channel, string name)
+        {
+            await channel.SendAsync(MeshEnvelope.Create(MeshMessageTypes.Register, new RegisterPayload(name)), ct);
+            var response = await channel.ReceiveAsync(ct);
+            Assert.NotNull(response);
+            Assert.Equal(MeshMessageTypes.Registered, response.Type);
+
+            return Assert.IsType<RegisteredPayload>(response.DeserializePayload<RegisteredPayload>());
+        }
+
+        using var observerSocket = new ClientWebSocket();
+        observerSocket.Options.Proxy = null;
+        await observerSocket.ConnectAsync(hub.WebSocketUri, ct);
+        using var observer = new WebSocketJsonChannel(observerSocket);
+        var firstRegistration = await RegisterAsync(observer, "Observer");
+        Assert.Equal(["Old peer"], firstRegistration.ExpiredNodes);
 
         clock.Now += TimeSpan.FromHours(8) + TimeSpan.FromMinutes(1);
-        await using var newcomer = new HubMeshNode(hub.WebSocketUri, "Newcomer", null, AnswerTask);
-        newcomer.Start();
-        await WaitUntilAsync(() => newcomer.State == MeshConnectionState.Connected);
-        Assert.Empty(newcomer.ExpiredPeers);
-        await WaitUntilAsync(() => observer.OnlinePeers.Contains("Newcomer") && observer.ExpiredPeers.Count == 0);
+        using var newcomerSocket = new ClientWebSocket();
+        newcomerSocket.Options.Proxy = null;
+        await newcomerSocket.ConnectAsync(hub.WebSocketUri, ct);
+        using var newcomer = new WebSocketJsonChannel(newcomerSocket);
+        var secondRegistration = await RegisterAsync(newcomer, "Newcomer");
+        Assert.NotNull(secondRegistration.ExpiredNodes);
+        Assert.Empty(secondRegistration.ExpiredNodes);
+
+        var response = await observer.ReceiveAsync(ct);
+        Assert.NotNull(response);
+        Assert.Equal(MeshMessageTypes.PeersUpdated, response.Type);
+        var update = Assert.IsType<PeersUpdatedPayload>(response.DeserializePayload<PeersUpdatedPayload>());
+        Assert.Contains("Newcomer", update.Peers);
+        Assert.NotNull(update.ExpiredNodes);
+        Assert.Empty(update.ExpiredNodes);
     }
 
     private static Task<RemoteTaskResult> AnswerTask(IncomingRemoteTask task, CancellationToken cancellationToken) =>
