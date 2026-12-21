@@ -99,7 +99,7 @@
                 <TextBlock x:Name="InputBanner" Visibility="Collapsed" Text="WindowsAxon is using the mouse and keyboard — press Ctrl+Alt+Q to stop." TextWrapping="Wrap" />
             </StackPanel>
             <ScrollViewer x:Name="ConversationScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl ItemsSource="{x:Bind ViewModel.Messages, Mode=OneWay}" ItemTemplateSelector="{StaticResource ChatTemplates}" FontSize="{ThemeResource ControlContentThemeFontSize}" SizeChanged="ConversationContent_SizeChanged" />
+                <ItemsControl ItemsSource="{x:Bind ViewModel.Messages, Mode=OneWay}" ItemTemplateSelector="{StaticResource ChatTemplates}" FontSize="{ThemeResource ControlContentThemeFontSize}" Margin="0,0,16,0" SizeChanged="ConversationContent_SizeChanged" />
             </ScrollViewer>
             <Border x:Name="PromptPanel" Grid.Row="2" Visibility="Collapsed" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                 <StackPanel Spacing="12">
