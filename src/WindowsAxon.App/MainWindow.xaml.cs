@@ -409,7 +409,12 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
                 .Where(a => !string.Equals(a, ChatSnapshotFile.RestoreArgument, StringComparison.OrdinalIgnoreCase))
                 .Append(ChatSnapshotFile.RestoreArgument)
                 .ToList();
-            UpdateInstaller.Install(executable, downloaded, path => UpdateInstaller.Launch(path, arguments));
+            // Detach the new version so that the Closed handler does not stop it as a helper child process.
+            UpdateInstaller.Install(executable, downloaded, path =>
+            {
+                using var process = UpdateInstaller.Launch(path, arguments);
+                ChildProcesses.Detach(process);
+            });
         }
         catch
         {

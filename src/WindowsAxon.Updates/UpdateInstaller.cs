@@ -127,7 +127,7 @@ public sealed class UpdateInstaller(HttpClient http)
         }
     }
 
-    public static void Launch(string executablePath, IEnumerable<string> arguments)
+    public static Process? Launch(string executablePath, IEnumerable<string> arguments)
     {
         var start = new ProcessStartInfo(executablePath)
         {
@@ -139,7 +139,7 @@ public sealed class UpdateInstaller(HttpClient http)
             start.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(start);
+        return Process.Start(start);
     }
 
     private static HttpRequestMessage CreateRequest(Uri uri)

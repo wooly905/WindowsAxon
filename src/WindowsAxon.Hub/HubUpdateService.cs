@@ -141,7 +141,7 @@ public sealed class HubUpdateService(MeshHubRouter router,
     {
         if (!WindowsServiceHelpers.IsWindowsService())
         {
-            UpdateInstaller.Launch(Environment.ProcessPath!, args);
+            UpdateInstaller.Launch(Environment.ProcessPath!, args)?.Dispose();
 
             return;
         }
@@ -152,7 +152,7 @@ public sealed class HubUpdateService(MeshHubRouter router,
                     ?? throw new InvalidOperationException($"No Windows service runs in process {Environment.ProcessId}."))
             .Replace("'", "''");
         var script = $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Start-Service -Name '{name}'";
-        UpdateInstaller.Launch("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+        UpdateInstaller.Launch("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script])?.Dispose();
     }
 
     /// <summary>Returns the parent process and its service name when a Windows service started this process.</summary>
