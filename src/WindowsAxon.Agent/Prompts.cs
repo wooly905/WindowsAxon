@@ -5,7 +5,9 @@ namespace WindowsAxon.Agent;
 
 public static class Prompts
 {
-    public static string System(bool mcpAvailable, StepMode stepMode = StepMode.Structured)
+    public static string System(bool mcpAvailable,
+                                StepMode stepMode = StepMode.Structured,
+                                string? instructions = null)
     {
         List<string> rules =
         [
@@ -42,11 +44,15 @@ public static class Prompts
             ? "Each reply is one JSON step: thought, action, args or answer.\n"
             : "Use the provided tools to perform actions.\n") +
                "Rules:\n" +
-               string.Join("\n", rules.Select((r, i) => $"{i + 1}. {r}"));
+               string.Join("\n", rules.Select((r, i) => $"{i + 1}. {r}")) +
+               PersonalInstructionsSection(instructions);
     }
 
     /// <summary>ToolSelection = SubAgents: the main agent keeps base and utility tools and delegates the rest.</summary>
-    public static string Orchestrator(bool mcpAvailable, string agents, StepMode stepMode = StepMode.Structured)
+    public static string Orchestrator(bool mcpAvailable,
+                                      string agents,
+                                      StepMode stepMode = StepMode.Structured,
+                                      string? instructions = null)
     {
         List<string> rules =
         [
@@ -72,12 +78,16 @@ public static class Prompts
         ];
 
         AddEndRules(rules, stepMode);
+        var personalSection = PersonalInstructionsSection(instructions);
+
         return "You are WindowsAxon, an assistant that operates a Windows computer for the user. " +
                "You plan the work and give tasks to agents.\n" +
                StepLine(stepMode) +
                "Rules:\n" +
                string.Join("\n", rules.Select((r, i) => $"{i + 1}. {r}")) +
-               "\nAgents for delegate:\n" + agents;
+               personalSection +
+               (personalSection.Length > 0 ? "\n\nAgents for delegate:\n" : "\nAgents for delegate:\n") +
+               agents;
     }
 
     public static string SubAgent(SubAgentDefinition agent, StepMode stepMode = StepMode.Structured)
@@ -133,6 +143,18 @@ public static class Prompts
     private static string StepLine(StepMode stepMode) => stepMode == StepMode.Structured
         ? "Each reply is one JSON step: thought, action, args or answer.\n"
         : "Use the provided tools to perform actions.\n";
+
+    private static string PersonalInstructionsSection(string? instructions)
+    {
+        if (string.IsNullOrWhiteSpace(instructions))
+        {
+            return "";
+        }
+
+        return "\n\nPersonal instructions for this computer:\n" +
+               "If these instructions conflict with the rules above, follow the rules above.\n" +
+               instructions.Trim();
+    }
 
     /// <summary>Short skills instruction for small models. MAF replaces {skills} with the skill list.</summary>
     public const string SkillsInstruction = "Skills (name: description):\n{skills}\nIf a skill matches the task, call load_skill with its name before other actions.";

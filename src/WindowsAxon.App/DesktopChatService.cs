@@ -300,6 +300,16 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
             ValidateEndpoint(settings.ChatEndpoint.BaseUrl);
             McpServerSettings.ValidateAll(settings.Chat.McpServers);
             settings.Chat.Mesh.Validate();
+            var normalizedInstructions = PersonalInstructionsRules.NormalizeAndTruncate(settings.Chat.PersonalInstructions);
+
+            if (!string.Equals(normalizedInstructions, settings.Chat.PersonalInstructions, StringComparison.Ordinal))
+            {
+                settings = settings with
+                {
+                    Chat = settings.Chat with { PersonalInstructions = normalizedInstructions }
+                };
+            }
+
             Settings = settings;
         }
         else if (settingsPath is not null || ConfigOverride is not null)
@@ -762,6 +772,20 @@ appTools,
         var updated = Settings with
         {
             Chat = Settings.Chat with { ApprovalLevel = level }
+        };
+        WriteSettings(updated, new WindowsSecretStore(), null, null);
+        NewChat();
+        ClearRemoteSessions();
+        Settings = updated;
+    }
+
+    /// <summary>Saves the personal instructions for this computer. The change applies to new chats.</summary>
+    public void SaveInstructions(string? instructions)
+    {
+        var normalized = PersonalInstructionsRules.NormalizeAndValidate(instructions);
+        var updated = Settings with
+        {
+            Chat = Settings.Chat with { PersonalInstructions = normalized }
         };
         WriteSettings(updated, new WindowsSecretStore(), null, null);
         NewChat();

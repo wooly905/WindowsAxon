@@ -513,6 +513,88 @@ public sealed class DesktopSettingsTests : IDisposable
         Assert.Equal(tokenRef, reloaded.Settings.Chat.Mesh.Token);
     }
 
+    [Fact]
+    public void Personal_instructions_round_trip_trim_clear_and_load_legacy_settings()
+    {
+        var path = WriteSettings("""{ "Models": { "Chat": { "Model": "m" } } }""");
+        using var service = CreateService(path);
+        service.LoadSettings();
+
+        Assert.Null(service.Settings.Chat.PersonalInstructions);
+
+        service.SaveInstructions("  Use Traditional Chinese.\r\nPrefer D:\\Work.  ");
+
+        using var reloaded = CreateService(path);
+        reloaded.LoadSettings();
+
+        Assert.Equal("Use Traditional Chinese.\nPrefer D:\\Work.", reloaded.Settings.Chat.PersonalInstructions);
+
+        reloaded.SaveInstructions("   \r\n  ");
+
+        using var cleared = CreateService(path);
+        cleared.LoadSettings();
+
+        Assert.Null(cleared.Settings.Chat.PersonalInstructions);
+    }
+
+    [Fact]
+    public void Personal_instructions_enforce_weighted_limit_and_truncate_safely()
+    {
+        using var service = CreateService();
+        var exactEnglish = new string('a', 2000);
+        var exactChinese = new string('中', 1000);
+        var exactMixed = new string('中', 500) + new string('a', 1000);
+
+        service.SaveInstructions(exactEnglish);
+        Assert.Equal(exactEnglish, service.Settings.Chat.PersonalInstructions);
+
+        service.SaveInstructions(exactChinese);
+        Assert.Equal(exactChinese, service.Settings.Chat.PersonalInstructions);
+
+        service.SaveInstructions(exactMixed);
+        Assert.Equal(exactMixed, service.Settings.Chat.PersonalInstructions);
+
+        Assert.Throws<ArgumentException>(() => service.SaveInstructions(new string('a', 2001)));
+        Assert.Throws<ArgumentException>(() => service.SaveInstructions(new string('中', 1001)));
+        Assert.Throws<ArgumentException>(() => service.SaveInstructions(new string('中', 500) + new string('a', 1001)));
+
+        Assert.Equal(exactEnglish, PersonalInstructionsRules.Truncate(new string('a', 2100)));
+        Assert.Equal(exactChinese, PersonalInstructionsRules.Truncate(new string('中', 1100)));
+        Assert.Equal(new string('中', 999) + "a", PersonalInstructionsRules.Truncate(new string('中', 999) + "a中"));
+        Assert.Equal(2, PersonalInstructionsRules.WeightedLength("𠀀"));
+        Assert.Equal("a", PersonalInstructionsRules.Truncate("a𠀀", 2));
+
+        // Pasting at the start preserves existing tail text and clips only the pasted slice.
+        var existingTail = new string('中', 995);
+        var (pastedText, pastedCaret) = PersonalInstructionsRules.ClampEdit(existingTail,
+                                                                            new string('文', 100) + existingTail,
+                                                                            selectionStart: 0);
+        Assert.Equal(new string('文', 5) + existingTail, pastedText);
+        Assert.Equal(5, pastedCaret);
+
+        // Typing in the middle at the limit rejects the extra character without deleting tail text.
+        var (rejectedText, rejectedCaret) = PersonalInstructionsRules.ClampEdit(exactChinese,
+                                                                                exactChinese.Insert(10, "中"),
+                                                                                selectionStart: 10);
+        Assert.Equal(exactChinese, rejectedText);
+        Assert.Equal(10, rejectedCaret);
+
+        // Pasting into an empty box stops at the limit instead of dropping the entire paste.
+        var (emptyPasteText, emptyPasteCaret) = PersonalInstructionsRules.ClampEdit("",
+                                                                                  new string('中', 1100),
+                                                                                  selectionStart: 0);
+        Assert.Equal(exactChinese, emptyPasteText);
+        Assert.Equal(1000, emptyPasteCaret);
+
+        // Loading oversized instructions from disk truncates instead of failing startup.
+        var path = WriteSettings($$"""{ "Models": { "Chat": { "Model": "custom-model", "PersonalInstructions": "{{new string('中', 1100)}}" } } }""");
+        using var loaded = CreateService(path);
+        loaded.LoadSettings();
+
+        Assert.Equal("custom-model", loaded.Settings.Chat.Model);
+        Assert.Equal(exactChinese, loaded.Settings.Chat.PersonalInstructions);
+    }
+
     public void Dispose()
     {
         foreach (var name in _credentials)

@@ -36,8 +36,8 @@ public sealed class AgentFactory(AgentDependencies dependencies)
         var agentList = DelegateFunction.DescribeAgents(agents, toolsByAgent);
         var mcpAvailable = d.Catalog.Groups.Any(g => g.StartsWith(McpServerSettings.GroupPrefix, StringComparison.Ordinal));
         var fallbackPrompt = subAgents
-            ? Prompts.Orchestrator(mcpAvailable, agentList, StepMode.Structured)
-            : Prompts.System(mcpAvailable, StepMode.Structured);
+            ? Prompts.Orchestrator(mcpAvailable, agentList, StepMode.Structured, d.Chat.PersonalInstructions)
+            : Prompts.System(mcpAvailable, StepMode.Structured, d.Chat.PersonalInstructions);
 
         var tools = d.Catalog.BuildAgentTools(entry => new GuardedAIFunction(entry, selection, calls, ledger, d.Audit),
                                               entry => !subAgents || entry.AlwaysInclude || SubAgentCatalog.MainGroups.Contains(entry.Group))
@@ -76,8 +76,8 @@ public sealed class AgentFactory(AgentDependencies dependencies)
                 ChatOptions = new ChatOptions
                 {
                     Instructions = subAgents
-                        ? Prompts.Orchestrator(mcpAvailable, agentList, d.Chat.StepMode)
-                        : Prompts.System(mcpAvailable, d.Chat.StepMode),
+                        ? Prompts.Orchestrator(mcpAvailable, agentList, d.Chat.StepMode, d.Chat.PersonalInstructions)
+                        : Prompts.System(mcpAvailable, d.Chat.StepMode, d.Chat.PersonalInstructions),
                     Temperature = Temperature,
                     Tools = tools,
                 },

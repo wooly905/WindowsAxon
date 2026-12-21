@@ -327,4 +327,71 @@ public class AgentFactoryTests
         Assert.Contains("keep digging until you identify the root cause",
                         Prompts.SubAgent(SubAgentCatalog.Find("scripts")!, StepMode.Native));
     }
+
+    [Fact]
+    public void Prompts_append_personal_instructions_only_when_configured()
+    {
+        const string heading = "Personal instructions for this computer:";
+        const string precedence = "If these instructions conflict with the rules above, follow the rules above.";
+
+        foreach (var mode in new[] { StepMode.Structured, StepMode.Native })
+        {
+            foreach (var blank in new string?[] { null, "", "   \n\t  " })
+            {
+                Assert.DoesNotContain(heading, Prompts.System(mcpAvailable: false, stepMode: mode, instructions: blank));
+                Assert.DoesNotContain(heading,
+                                      Prompts.Orchestrator(mcpAvailable: false,
+                                                           "- web: test",
+                                                           stepMode: mode,
+                                                           instructions: blank));
+            }
+
+            var system = Prompts.System(mcpAvailable: false, stepMode: mode, instructions: "  Prefer D:\\Work.  ");
+            var orchestrator = Prompts.Orchestrator(mcpAvailable: false,
+                                                    "- web: test",
+                                                    stepMode: mode,
+                                                    instructions: "  Prefer D:\\Work.  ");
+
+            Assert.Contains(heading, system);
+            Assert.Contains(precedence, system);
+            Assert.Contains("Prefer D:\\Work.", system);
+            Assert.True(system.IndexOf("Rules:\n", StringComparison.Ordinal) < system.IndexOf(heading, StringComparison.Ordinal));
+
+            Assert.Contains(heading, orchestrator);
+            Assert.Contains(precedence, orchestrator);
+            Assert.Contains("Prefer D:\\Work.", orchestrator);
+            Assert.True(orchestrator.IndexOf("Rules:\n", StringComparison.Ordinal) < orchestrator.IndexOf(heading, StringComparison.Ordinal));
+            Assert.True(orchestrator.IndexOf(heading, StringComparison.Ordinal) < orchestrator.IndexOf("Agents for delegate:", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Agent_factory_includes_personal_instructions_for_main_agent_and_fallback_only()
+    {
+        var model = new ScriptedChatClient()
+            .ReplyWith((_, _) => new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                                                                  [new TextReasoningContent("Thinking without action.")])))
+            .Reply("""{"thought":"done","action":"final_answer","answer":"OK"}""");
+        var deps = Dependencies(model,
+                                new ChatSettings
+                                {
+                                    StepMode = StepMode.Native,
+                                    ToolSelection = ToolSelectionMode.Groups,
+                                    PersonalInstructions = "Use D:\\Logs for reports.",
+                                });
+        var session = await new AgentFactory(deps).CreateSessionAsync(Ct);
+
+        await session.Agent.RunAsync("hi", session.Session, cancellationToken: Ct);
+
+        Assert.Equal(2, model.Calls.Count);
+        var nativePrompt = model.Calls[0].Options!.Instructions + "\n" + string.Join("\n", model.Calls[0].Messages.Select(m => m.Text));
+        var fallbackPrompt = model.Calls[1].Options!.Instructions + "\n" + string.Join("\n", model.Calls[1].Messages.Select(m => m.Text));
+        Assert.Contains("Personal instructions for this computer:", nativePrompt);
+        Assert.Contains("Use D:\\Logs for reports.", nativePrompt);
+        Assert.Contains("Personal instructions for this computer:", fallbackPrompt);
+        Assert.Contains("Use D:\\Logs for reports.", fallbackPrompt);
+
+        var subAgentPrompt = Prompts.SubAgent(SubAgentCatalog.Find("scripts")!, StepMode.Native);
+        Assert.DoesNotContain("Personal instructions for this computer:", subAgentPrompt);
+    }
 }

@@ -18,6 +18,7 @@ public sealed partial class MainWindow
         var tabs = new[]
         {
             new SettingsTab("LLM", "\uE713", CreateLlmTab()),
+            new SettingsTab("Personal", "\uE77B", CreatePersonalTab()),
             new SettingsTab("Tools", "\uE90F", CreateToolsTab()),
             new SettingsTab("Network", "\uE774", CreateNetworkTab()),
             new SettingsTab("MCP", "\uE968", CreateMcpTab()),
@@ -384,6 +385,150 @@ public sealed partial class MainWindow
             {
                 SetFeedback(feedback,
                             "Could not save tool settings. Check access to the settings folder.",
+                            isError: true);
+            }
+        };
+
+        var panel = CreateScrollableTab(content, ActionFooter(feedback, saveButton));
+
+        return new SettingsTabPanel(panel);
+    }
+
+    private SettingsTabPanel CreatePersonalTab()
+    {
+        var note = new TextBlock
+        {
+            Text = "Saved locally on this computer for the current Windows account and not synced through Hub. Built-in rules take precedence if an instruction conflicts with them. CJK characters count as 2 toward the 2000-character limit.",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        };
+        var instructionsBox = new TextBox
+        {
+            Header = "Personal instructions",
+            PlaceholderText = "Add instructions specific to this computer.",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLength = PersonalInstructionsRules.MaxWeightedLength,
+            Height = 220,
+            Text = _service.Settings.Chat.PersonalInstructions ?? "",
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(instructionsBox, ScrollBarVisibility.Auto);
+        AutomationProperties.SetName(instructionsBox, "Personal instructions");
+
+        var counter = new TextBlock
+        {
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+
+        void UpdateCounter()
+        {
+            var used = PersonalInstructionsRules.WeightedLength(instructionsBox.Text);
+            counter.Text = $"{used} / {PersonalInstructionsRules.MaxWeightedLength}";
+            counter.Foreground = used >= PersonalInstructionsRules.MaxWeightedLength
+                ? ErrorBrush()
+                : (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        }
+
+        var lastValidText = instructionsBox.Text;
+        var lastSelectionStart = lastValidText.Length;
+        var adjustingText = false;
+        instructionsBox.SelectionChanged += (_, _) =>
+        {
+            if (!adjustingText
+                && PersonalInstructionsRules.WeightedLength(instructionsBox.Text) <= PersonalInstructionsRules.MaxWeightedLength)
+            {
+                lastSelectionStart = instructionsBox.SelectionStart;
+            }
+        };
+        instructionsBox.TextChanging += (sender, args) =>
+        {
+            if (adjustingText || !args.IsContentChanging)
+            {
+                return;
+            }
+
+            if (PersonalInstructionsRules.WeightedLength(sender.Text) <= PersonalInstructionsRules.MaxWeightedLength)
+            {
+                return;
+            }
+
+            var (clamped, caretIndex) = PersonalInstructionsRules.ClampEdit(lastValidText,
+                                                                            sender.Text,
+                                                                            selectionStart: lastSelectionStart);
+            adjustingText = true;
+
+            try
+            {
+                sender.Text = clamped;
+                sender.SelectionStart = caretIndex;
+                sender.SelectionLength = 0;
+                lastValidText = clamped;
+                lastSelectionStart = caretIndex;
+            }
+            finally
+            {
+                adjustingText = false;
+            }
+        };
+        instructionsBox.TextChanged += (_, _) =>
+        {
+            if (!adjustingText
+                && PersonalInstructionsRules.WeightedLength(instructionsBox.Text) <= PersonalInstructionsRules.MaxWeightedLength)
+            {
+                lastValidText = instructionsBox.Text;
+                lastSelectionStart = instructionsBox.SelectionStart;
+            }
+
+            UpdateCounter();
+        };
+        UpdateCounter();
+
+        var content = new StackPanel { Spacing = 12 };
+        content.Children.Add(SectionHeading("Personal"));
+        content.Children.Add(note);
+        content.Children.Add(instructionsBox);
+        content.Children.Add(counter);
+
+        var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        var saveButton = new Button
+        {
+            Content = "Save",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        saveButton.Click += (_, _) =>
+        {
+            SetFeedback(feedback, "", isError: false);
+
+            try
+            {
+                _service.SaveInstructions(instructionsBox.Text);
+                var savedText = _service.Settings.Chat.PersonalInstructions ?? "";
+                adjustingText = true;
+
+                try
+                {
+                    instructionsBox.Text = savedText;
+                    lastValidText = savedText;
+                    lastSelectionStart = savedText.Length;
+                }
+                finally
+                {
+                    adjustingText = false;
+                }
+
+                UpdateCounter();
+                ViewModel.SettingsChanged();
+                SetFeedback(feedback, "Personal instructions saved.", isError: false);
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                SetFeedback(feedback,
+                            ex is ArgumentException
+                                ? ex.Message
+                                : "Could not save personal instructions. Check access to the settings folder.",
                             isError: true);
             }
         };
