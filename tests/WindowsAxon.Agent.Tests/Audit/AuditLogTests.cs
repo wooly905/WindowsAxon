@@ -85,6 +85,23 @@ public class AuditLogTests
     }
 
     [Fact]
+    public async Task Logs_for_the_same_folder_write_in_parallel_without_losing_lines()
+    {
+        var folder = Directory.CreateTempSubdirectory("windowsaxon-audit-").FullName;
+        var logs = new[] { new JsonlAuditLog(folder), new JsonlAuditLog(folder) };
+
+        await Task.WhenAll(logs.Select(log => Task.Run(() =>
+        {
+            for (var i = 0; i < 1000; i++)
+            {
+                log.Write(Entry("{}"));
+            }
+        }, TestContext.Current.CancellationToken)));
+
+        Assert.Equal(2000, File.ReadAllLines(Directory.GetFiles(folder).Single()).Length);
+    }
+
+    [Fact]
     public void Ledger_records_decisions_by_call_id()
     {
         var ledger = new ApprovalLedger();
