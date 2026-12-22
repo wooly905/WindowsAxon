@@ -113,7 +113,7 @@ public sealed class AgentFactory(AgentDependencies dependencies)
         var builder = d.Model.AsBuilder()
             .UseFunctionInvocation(configure: f =>
             {
-                f.MaximumIterationsPerRequest = 120; // backstop; ToolScopeChatClient owns the step limit
+                f.MaximumIterationsPerRequest = StepBudget.BaseLimit + StepBudget.ExtensionSteps + 10; // backstop
                 f.MaximumConsecutiveErrorsPerRequest = GuardedAIFunction.MaxConsecutiveErrors;
                 f.IncludeDetailedErrors = true;
                 // Catalog tools log inside their guard, before results are trimmed. Include provider tools too.

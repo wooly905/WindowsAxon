@@ -231,6 +231,30 @@ public class AgentFactoryTests
     }
 
     [Fact]
+    public async Task Native_tool_calls_reach_the_1000_step_prompt_and_allow_the_extension()
+    {
+        var model = new ScriptedChatClient();
+
+        for (var i = 0; i < 1010; i++)
+        {
+            model.ReplyCall("net_ping", new Dictionary<string, object?> { ["host"] = $"host-{i}" });
+        }
+
+        model.Reply("Done.");
+        var deps = Dependencies(model,
+                                new ChatSettings { StepMode = StepMode.Native, ToolSelection = ToolSelectionMode.All });
+        deps.StepLimitPrompter.AskToContinueAsync(1000, Arg.Any<CancellationToken>()).Returns(true);
+        var session = await new AgentFactory(deps).CreateSessionAsync(Ct);
+
+        var response = await session.Agent.RunAsync("ping", session.Session, cancellationToken: Ct);
+
+        Assert.Equal("Done.", response.Text);
+        await deps.StepLimitPrompter.Received(1).AskToContinueAsync(1000, Arg.Any<CancellationToken>());
+        Assert.Equal(1011, model.Calls.Count);
+        Assert.Null(model.Calls[^1].Options!.Tools);
+    }
+
+    [Fact]
     public async Task Change_tools_are_approval_wrapped_and_each_session_has_its_own_state()
     {
         var factory = new AgentFactory(Dependencies(new ScriptedChatClient()));
