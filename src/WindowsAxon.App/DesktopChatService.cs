@@ -16,8 +16,8 @@ using WindowsAxon.App.MeshModes.Central;
 using WindowsAxon.App.MeshModes.PeerToPeer;
 using WindowsAxon.Mesh;
 using WindowsAxon.Mesh.Central;
-using WindowsAxon.Mesh.PeerToPeer.Consensus;
 using WindowsAxon.Mesh.PeerToPeer;
+using WindowsAxon.Mesh.PeerToPeer.Consensus;
 using WindowsAxon.WindowsTools;
 
 namespace WindowsAxon.App;
@@ -72,6 +72,25 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
 
     public SkillLibrary CreateSkillLibrary() => new(BuiltInSkillsFolder, UserSkillsFolder, ToolNames);
 
+    private string _terminalWorkingDirectory = CommandTools.DefaultTerminalDirectory;
+
+    public TerminalBuffer TerminalBuffer { get; } = new();
+
+    public string TerminalWorkingDirectory => _terminalWorkingDirectory;
+
+    public async Task<InteractiveCommandResult> RunTerminalCommandAsync(string command,
+                                                                        CancellationToken cancellationToken,
+                                                                        string? workingDirectory = null)
+    {
+        var result = await CommandTools.ExecuteInteractiveAsync(TerminalBuffer,
+                                                                command,
+                                                                cancellationToken,
+                                                                workingDirectory ?? _terminalWorkingDirectory);
+        _terminalWorkingDirectory = result.WorkingDirectory;
+
+        return result;
+    }
+
     /// <summary>Registers every chat tool. RunAsync and ToolNames both use it, so they cannot differ.</summary>
     private static WindowsToolSet CreateTools(ToolCatalog catalog,
                                               WindowsAppTools appTools,
@@ -81,10 +100,12 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                               Action emergencyStop,
                                               Action<bool> inputActive,
                                               IEnumerable<string>? allowedPrivateHosts,
-                                              Func<int>? contextWindow = null)
+                                              Func<int>? contextWindow = null,
+                                              TerminalBuffer? terminalBuffer = null)
     {
         ToolRegistration.Add(catalog, appTools);
         ToolRegistration.Add(catalog, windowTools);
+
         return new WindowsToolSet(catalog,
                                   model,
                                   DataFolder,
@@ -93,7 +114,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                   emergencyStop,
                                   inputActive,
                                   allowedPrivateHosts,
-                                  contextWindow);
+                                  contextWindow,
+                                  terminalBuffer);
     }
 
     private readonly string _settingsPath = settingsPath is null ? SettingsPath : Path.GetFullPath(settingsPath);
@@ -421,7 +443,8 @@ public sealed class DesktopChatService(IApprovalPrompter approvals,
                                    () => EmergencyStopRequested?.Invoke(),
                                    active => InputActiveChanged?.Invoke(active),
                                    Settings.Chat.AllowedPrivateHosts,
-                                   () => Settings.Chat.ContextWindow);
+                                   () => Settings.Chat.ContextWindow,
+                                   TerminalBuffer);
             if (Settings.Chat.Mesh.IsEnabled)
             {
                 ToolRegistration.Add(catalog,

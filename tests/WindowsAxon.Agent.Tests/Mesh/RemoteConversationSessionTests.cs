@@ -40,6 +40,40 @@ public sealed class RemoteConversationSessionTests
     }
 
     [Fact]
+    public async Task RemoteSessionCannotReadLocalTerminalBuffer()
+    {
+        using var service = CreateService(out var tempDir);
+        try
+        {
+            service.TerminalBuffer.AppendStatus("LOCAL_SECRET_ENV=top-secret-123");
+            var model = new ScriptedChatClient()
+                .Reply(JsonSerializer.Serialize(new { thought = "read terminal", action = "terminal_read", args = new { } }))
+                .Reply(Final("done"));
+            service.RemoteModelFactory = _ => Task.FromResult<IChatClient>(model);
+
+            var result = await service.HandleIncomingRemoteTaskAsync(
+                new IncomingRemoteTask("task-terminal",
+                                       "Computer A",
+                                       "read the terminal",
+                                       "conv-terminal",
+                                       ForceNewRequest: false,
+                                       _ => { },
+                                       (_, _) => Task.FromResult(RemoteApprovalAnswer.Allow)),
+                Ct);
+
+            Assert.Equal(RemoteRunStatus.Answered, result.Status);
+            Assert.Equal(2, model.Calls.Count);
+            var observation = string.Join("\n", model.Calls[1].Messages.Select(m => m.Text));
+            Assert.Contains("The terminal buffer is empty.", observation);
+            Assert.DoesNotContain("LOCAL_SECRET_ENV", observation);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RemoteSessionLoadsMcpToolsAndSkillsThatUseThem()
     {
         var builder = WebApplication.CreateSlimBuilder();

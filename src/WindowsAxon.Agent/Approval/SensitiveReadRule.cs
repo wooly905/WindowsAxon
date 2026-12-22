@@ -15,7 +15,8 @@ public sealed class SensitiveReadRule(bool endpointIsRemote, string endpointHost
         "browser_snapshot",
         "browser_find",
         "ui_snapshot",
-        "ui_screenshot"
+        "ui_screenshot",
+        "terminal_read"
 ];
 
     public bool AppliesTo(string toolName) => Tools.Contains(toolName);

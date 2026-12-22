@@ -70,17 +70,26 @@
                     <ListView x:Name="OnlinePeersList" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="OnlinePeersList_ItemClick" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" AutomationProperties.Name="Computers" />
                 </Grid>
             </Border>
-            <Button Grid.Row="2" Click="Settings_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Settings">
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <FontIcon Glyph="&#xE713;" FontSize="14" />
-                    <TextBlock Text="Settings" />
-                </StackPanel>
-            </Button>
+            <StackPanel Grid.Row="2" Spacing="4">
+                <Button x:Name="TerminalToggleButton" Click="TerminalToggle_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Terminal">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon Glyph="&#xE756;" FontSize="14" />
+                        <TextBlock Text="Terminal" />
+                    </StackPanel>
+                </Button>
+                <Button Click="Settings_Click" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Settings">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <FontIcon Glyph="&#xE713;" FontSize="14" />
+                        <TextBlock Text="Settings" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
         </Grid>
         <Grid Grid.Column="1" Padding="16" RowSpacing="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
@@ -114,7 +123,48 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
-            <StackPanel Grid.Row="3" Spacing="8">
+            <Border x:Name="TerminalPanel" Grid.Row="3" Visibility="Collapsed" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                <Grid RowSpacing="8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE756;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="Terminal" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="TerminalStatusText" Grid.Column="1" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="TerminalStopButton" Grid.Column="2" Content="Stop" Click="TerminalStop_Click" Visibility="Collapsed" Padding="8,2" AutomationProperties.Name="Stop terminal command" />
+                        <Button Grid.Column="3" Content="Clear" Click="TerminalClear_Click" Padding="8,2" AutomationProperties.Name="Clear terminal" />
+                        <Button Grid.Column="4" Click="TerminalClose_Click" Padding="6,2" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Hide terminal" AutomationProperties.Name="Hide terminal">
+                            <FontIcon Glyph="&#xE711;" FontSize="11" />
+                        </Button>
+                    </Grid>
+                    <Border Grid.Row="1" Background="{ThemeResource LayerFillColorAltBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="8,6">
+                        <ScrollViewer x:Name="TerminalOutputScroll" Height="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <TextBlock x:Name="TerminalOutputText" FontFamily="Consolas" FontSize="12" IsTextSelectionEnabled="True" TextWrapping="Wrap" AutomationProperties.Name="Terminal output" />
+                        </ScrollViewer>
+                    </Border>
+                    <Grid Grid.Row="2" ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TerminalInput" PlaceholderText="Enter a Windows command (for example: dir, ipconfig)" FontFamily="Consolas" PreviewKeyDown="TerminalInput_PreviewKeyDown" AutomationProperties.Name="Terminal command" />
+                        <Button x:Name="TerminalRunButton" Grid.Column="1" Content="Run" Click="TerminalRun_Click" AutomationProperties.Name="Run terminal command" />
+                    </Grid>
+                </Grid>
+            </Border>
+            <StackPanel Grid.Row="4" Spacing="8">
                 <Button Content="Start a new request instead" Command="{x:Bind ViewModel.StartNewRequestCommand}" Visibility="{x:Bind ReplyVisibility(ViewModel.AwaitingReply), Mode=OneWay}" />
                 <Border Background="{ThemeResource ControlFillColorDefaultBrush}" BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="24" Padding="6">
                     <Grid ColumnSpacing="4">

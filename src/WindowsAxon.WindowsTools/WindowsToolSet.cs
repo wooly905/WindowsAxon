@@ -1,7 +1,7 @@
+using Microsoft.Extensions.AI;
 using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Tools;
 using WindowsAxon.Agent.Undo;
-using Microsoft.Extensions.AI;
 using WindowsAxon.WindowsTools.Documents;
 
 namespace WindowsAxon.WindowsTools;
@@ -29,7 +29,8 @@ public sealed class WindowsToolSet : IDisposable
                           Action emergencyStop,
                           Action<bool> inputActive,
                           IEnumerable<string>? allowedPrivateHosts = null,
-                          Func<int>? contextWindow = null)
+                          Func<int>? contextWindow = null,
+                          TerminalBuffer? terminalBuffer = null)
     {
         var journal = new UndoJournal(Path.Combine(dataFolder, "undo"), TimeProvider.System);
         var skills = SkillsFolder(dataFolder);
@@ -43,6 +44,7 @@ public sealed class WindowsToolSet : IDisposable
         var ui = new DesktopUiTools(resolveWindow, emergencyStop, inputActive);
         var paint = new PaintTools(ui, skills);
         var scripts = new ScriptTools(model, dataFolder, session);
+        var commands = new CommandTools(terminalBuffer);
         var scheduledTasks = new ScheduledTaskTools(journal, scripts, dataFolder, session);
         _browser = new BrowserTools(dataFolder);
         _web = new WebTools(dataFolder, allowedPrivateHosts);
@@ -61,6 +63,7 @@ public sealed class WindowsToolSet : IDisposable
             new ScreenshotTools(ui),
             paint,
             scripts,
+            commands,
             scheduledTasks
         })
         {
@@ -68,7 +71,7 @@ public sealed class WindowsToolSet : IDisposable
         }
 
         ToolRegistration.Add(catalog, new UndoTools(journal, [files, registry, settings, scheduledTasks], session));
-        _rules = [_browser, ui, paint, scripts, scheduledTasks, software, windowsUpdate, utilities, new UndoApprovalRule(journal)];
+        _rules = [_browser, ui, paint, scripts, commands, scheduledTasks, software, windowsUpdate, utilities, new UndoApprovalRule(journal)];
     }
 
     /// <summary>Registers the tools of a connected MCP server. Dispose closes its connection.</summary>

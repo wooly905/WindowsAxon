@@ -88,9 +88,10 @@ public static class SubAgentCatalog
                 "Include tasks from other programs only when the user asks for them.",
             ]),
         new("scripts",
-            "write and run a PowerShell or Python script when no other agent can do the task",
+            "run a single Windows command or command-line utility (command_run), or write and run a PowerShell or Python script when no other agent can do the task",
             ["scripts"],
             [
+                "Use command_run for a single Windows command or command-line utility; use script_create and script_run for multi-step logic.",
                 "Create the script with script_create. Use script_run when the task needs immediate execution.",
                 "For a script the user wants to schedule, create it without running it and return its script ID for the scheduler.",
                 "Use the scheduler agent for scheduled task operations.",

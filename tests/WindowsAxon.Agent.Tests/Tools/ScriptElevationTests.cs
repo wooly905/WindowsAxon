@@ -1,12 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
+using NSubstitute;
 using WindowsAxon.Agent.Approval;
 using WindowsAxon.Agent.Tests.Fakes;
 using WindowsAxon.Agent.Tools;
 using WindowsAxon.ElevatedScriptHost;
 using WindowsAxon.WindowsTools;
-using NSubstitute;
 
 namespace WindowsAxon.Agent.Tests.Tools;
 
@@ -270,7 +270,7 @@ public sealed class ScriptElevationTests : IDisposable
     }
 
     [Fact]
-    public void Operational_catalog_has_100_tools()
+    public void Operational_catalog_has_102_tools()
     {
         var catalog = new ToolCatalog();
         var windowTools = new WindowsAxon.App.WindowsWindowTools();
@@ -284,7 +284,7 @@ public sealed class ScriptElevationTests : IDisposable
                                                () => { },
                                                _ => { });
 
-        Assert.Equal(100, catalog.Entries.Count);
+        Assert.Equal(102, catalog.Entries.Count);
     }
 
     public void Dispose()

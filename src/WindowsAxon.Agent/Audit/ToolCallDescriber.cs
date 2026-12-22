@@ -10,7 +10,7 @@ public sealed partial class ToolCallDescriber
     public const int MaxLength = 120;
 
     // These keys usually say the most about the task, so they come first.
-    private static readonly string[] LeadingKeys = ["task", "prompt", "query", "sql", "url", "path", "name", "host", "group", "skillName"];
+    private static readonly string[] LeadingKeys = ["command", "task", "prompt", "query", "sql", "url", "path", "name", "host", "group", "skillName"];
 
     private readonly Dictionary<string, string> _scriptTasks = [];
 

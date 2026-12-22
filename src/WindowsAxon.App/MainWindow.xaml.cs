@@ -1,17 +1,17 @@
 using System.Diagnostics;
 using System.Text.Json;
-using WindowsAxon.Agent;
-using WindowsAxon.Agent.Approval;
-using WindowsAxon.Agent.Selection;
-using WindowsAxon.App.Updates;
-using WindowsAxon.Updates;
-using WindowsAxon.WindowsTools;
 using Microsoft.Extensions.AI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI.Core;
+using WindowsAxon.Agent;
+using WindowsAxon.Agent.Approval;
+using WindowsAxon.Agent.Selection;
+using WindowsAxon.App.Updates;
+using WindowsAxon.Updates;
+using WindowsAxon.WindowsTools;
 
 namespace WindowsAxon.App;
 
@@ -97,6 +97,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         }
 
         InitializeComponent();
+        InitializeTerminal();
         RestoreChat(snapshot);
         RefreshOnlinePeers(_service.OnlinePeers);
         RefreshMeshStatus();
@@ -123,6 +124,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
         {
             _pruneTimer.Stop();
             _closing.Cancel();
+            CancelTerminalCommand();
             ViewModel.SendCommand.Cancel();
             _activeDialog?.Hide();
             _promptCompletion?.TrySetCanceled();
@@ -145,6 +147,7 @@ public sealed partial class MainWindow : Window, IApprovalPrompter, IStepLimitPr
 
     // An elevated helper, such as a stopped script that is still ending, cannot be stopped from here; wait for it.
     private bool IsIdleForUpdate => !ViewModel.IsBusy
+        && !_terminalRunning
         && !_service.IsRemoteTaskRunning
         && _promptCompletion is null
         && _activeDialog is null
