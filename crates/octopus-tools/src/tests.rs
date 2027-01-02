@@ -351,6 +351,10 @@ async fn windows_tool_mutations_are_scoped_and_undoable() {
 
     let file = profile.path().join("test-acl.txt");
     fs::write(&file, "ACL fixture").unwrap();
+    // Hosted runners can put TEMP behind a junction. Test ACL changes on the local path.
+    let resolved = file.canonicalize().unwrap();
+    let resolved = resolved.to_str().unwrap();
+    let file = Path::new(resolved.strip_prefix(r"\\?\").unwrap_or(resolved));
     let before = result(&set, "acl_get", json!({"path": file})).await;
     result(
         &set,
@@ -359,8 +363,12 @@ async fn windows_tool_mutations_are_scoped_and_undoable() {
     )
     .await;
     result(&set, "undo_last", json!({})).await;
-    assert_eq!(result(&set, "acl_get", json!({"path": file})).await, before);
-    assert_eq!(fs::read_to_string(&file).unwrap(), "ACL fixture");
+    let restored = result(&set, "acl_get", json!({"path": file})).await;
+    // Windows can add the automatic-inheritance marker when writing the DACL.
+    if restored != before {
+        assert_eq!(restored, before.replacen("D:(", "D:AI(", 1));
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), "ACL fixture");
 }
 
 #[cfg(windows)]

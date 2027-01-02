@@ -59,7 +59,7 @@ jobs:
           $pdfium = Join-Path $env:RUNNER_TEMP 'octopus-pdfium'
           ./scripts/Get-Pdfium.ps1 -Architecture x64 -Destination $pdfium
           $env:AXON_TEST_PDFIUM = Join-Path $pdfium 'bin/pdfium.dll'
-          cargo test --workspace --locked --release --target $env:OCTOPUS_TARGET
+          cargo test --workspace --locked --release --target $env:OCTOPUS_TARGET -- --test-threads=1
 
       - uses: actions/setup-node@v5
         if: matrix.arch == 'x64'

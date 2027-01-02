@@ -198,7 +198,7 @@ async fn read() -> Result<Vec<App>, String> {
     let mut command = Command::new(powershell_program()?);
     command.args(["-NoProfile", "-NonInteractive", "-Command",
         "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); $ErrorActionPreference='Stop'; ConvertTo-Json -Compress -InputObject @(Get-StartApps | Select-Object Name,@{N='Id';E={$_.AppID}})"]);
-    let text = checked(command, Duration::from_secs(20)).await?;
+    let text = checked(command, Duration::from_secs(60)).await?;
     let mut apps: Vec<App> =
         serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(error)?;
     apps.retain(|app| !app.id.is_empty() && !app.id.contains(['\0', '\r', '\n', '"', '/', '\\']));
