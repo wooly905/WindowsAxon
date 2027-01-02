@@ -2,15 +2,6 @@ name: CD
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Installer version (major.minor.patch)'
-        required: true
-        type: string
-      publish:
-        description: 'Create a draft release after packaging'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -18,9 +9,6 @@ permissions:
 concurrency:
   group: octopus-release
   cancel-in-progress: false
-
-env:
-  OCTOPUS_VERSION: ${{ inputs.version }}
 
 jobs:
   verify:
@@ -30,14 +18,24 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Validate version and CI result
+      - uses: actions/checkout@v5
+
+      - name: Compute version
+        id: version
         run: |
-          if ($env:OCTOPUS_VERSION -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-              throw 'Enter a version in major.minor.patch format.'
+          $base = (Get-Content -LiteralPath 'Version.txt' -Raw).Trim()
+          if ($base -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+              throw 'Version.txt must contain major.minor.'
           }
+          "version=$base.${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+
+      - name: Require successful CI
+        run: |
           $passed = gh run list --repo $env:GITHUB_REPOSITORY --workflow ci.yml --branch main --commit $env:GITHUB_SHA --status success --limit 1 --json databaseId --jq length
           if ($LASTEXITCODE -ne 0 -or [int]$passed -eq 0) {
               throw "CI has not passed for $env:GITHUB_SHA."
@@ -58,6 +56,7 @@ jobs:
     env:
       OCTOPUS_ARCH: ${{ matrix.arch }}
       OCTOPUS_TARGET: ${{ matrix.target }}
+      OCTOPUS_VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@v5
 
@@ -111,15 +110,15 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  draft:
-    name: Create Octopus draft release
-    if: inputs.publish
-    needs: package
+  release:
+    name: Publish Octopus release
+    needs: [verify, package]
     runs-on: windows-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      OCTOPUS_VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -127,7 +126,7 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Create draft
+      - name: Create release
         run: |
           $assets = (Get-ChildItem -LiteralPath 'dist' -File).FullName
-          gh release create "rust-v$env:OCTOPUS_VERSION" @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --title "Octopus $env:OCTOPUS_VERSION" --generate-notes
+          gh release create "rust-v$env:OCTOPUS_VERSION" @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Octopus $env:OCTOPUS_VERSION" --generate-notes

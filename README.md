@@ -49,7 +49,9 @@ node crates/octopus-app/tests/mesh-transfer.mjs Raft "$release/octopus-app.exe" 
 
 ## Windows releases
 
-CI tests the Windows x64 workspace and checks ARM64. CD requires a successful CI run on the selected `main` commit. It builds NSIS installers and Hub executables for x64 and ARM64, with a SHA-256 checksum for each asset. Use the **publish** input to create a draft release.
+CI tests the Windows x64 workspace and checks ARM64. CD requires a successful CI run on the selected `main` commit. It builds NSIS installers and Hub executables for x64 and ARM64, with a SHA-256 checksum for each asset. It publishes these assets to a GitHub release tagged `rust-v<version>`.
+
+The release version is `<major.minor>.<run number>`. `Version.txt` holds `major.minor`, and the CD run number is the patch number. Edit `Version.txt` to start a new minor version.
 
 The main assets are `Octopus.App.win-x64-setup.exe`, `Octopus.App.win-arm64-setup.exe` and the matching `Octopus.Hub.win-*.exe` builds. The release also carries installer aliases for existing Rust app updates.
 
