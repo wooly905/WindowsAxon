@@ -90,15 +90,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a5b13bfb3f64e9155c470b8d0b16e1dd2d18bb800d6733af3e0eb9815c32edc2"
 
 [[package]]
-name = "arbitrary"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
-dependencies = [
- "derive_arbitrary",
-]
-
-[[package]]
 name = "async-stream"
 version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -154,138 +145,6 @@ name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
-
-[[package]]
-name = "octopus-app"
-version = "0.2.0"
-dependencies = [
- "octopus-core",
- "octopus-mesh",
- "octopus-tools",
- "base64 0.22.1",
- "fs2",
- "futures-util",
- "jiff 0.2.46",
- "pulldown-cmark",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tempfile",
- "tokio",
- "tokio-util",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "octopus-core"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "base64 0.22.1",
- "eventsource-stream",
- "futures-util",
- "reqwest",
- "rmcp",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.31",
- "tokio",
- "url",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "octopus-elevated"
-version = "0.1.0"
-dependencies = [
- "octopus-tools",
- "tokio",
-]
-
-[[package]]
-name = "octopus-hub"
-version = "0.1.0"
-dependencies = [
- "octopus-mesh",
- "axum",
- "fs2",
- "futures-util",
- "jiff 0.2.46",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "tempfile",
- "tokio",
- "tokio-util",
- "uuid",
- "windows-service",
-]
-
-[[package]]
-name = "octopus-mesh"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "base64 0.22.1",
- "fs2",
- "futures-util",
- "getrandom 0.4.4",
- "hkdf",
- "hmac",
- "jiff 0.2.46",
- "pbkdf2",
- "percent-encoding",
- "serde",
- "serde_json",
- "sha2",
- "socket2",
- "tempfile",
- "thiserror 2.0.31",
- "tokio",
- "tokio-tungstenite",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "octopus-tools"
-version = "0.1.0"
-dependencies = [
- "octopus-core",
- "base64 0.22.1",
- "encoding_rs",
- "futures-util",
- "image",
- "ipnet",
- "jiff 0.2.46",
- "pdfium-render",
- "quick-xml 0.39.4",
- "regex",
- "reqwest",
- "roxmltree",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "url",
- "uuid",
- "windows 0.62.2",
- "wmi",
- "zip",
-]
 
 [[package]]
 name = "axum"
@@ -646,6 +505,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -857,17 +725,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "derive_arbitrary"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.15",
 ]
 
 [[package]]
@@ -1461,8 +1318,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 7.2.0",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2771,6 +2630,138 @@ dependencies = [
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
+]
+
+[[package]]
+name = "octopus-app"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "fs2",
+ "futures-util",
+ "jiff 0.2.46",
+ "octopus-core",
+ "octopus-mesh",
+ "octopus-tools",
+ "pulldown-cmark",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "octopus-core"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "base64 0.22.1",
+ "eventsource-stream",
+ "futures-util",
+ "reqwest",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.31",
+ "tokio",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "octopus-elevated"
+version = "0.1.0"
+dependencies = [
+ "octopus-tools",
+ "tokio",
+]
+
+[[package]]
+name = "octopus-hub"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "fs2",
+ "futures-util",
+ "jiff 0.2.46",
+ "octopus-mesh",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "windows-service",
+]
+
+[[package]]
+name = "octopus-mesh"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "fs2",
+ "futures-util",
+ "getrandom 0.4.4",
+ "hkdf",
+ "hmac",
+ "jiff 0.2.46",
+ "pbkdf2",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "sha2",
+ "socket2",
+ "tempfile",
+ "thiserror 2.0.31",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "octopus-tools"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "encoding_rs",
+ "futures-util",
+ "image",
+ "ipnet",
+ "jiff 0.2.46",
+ "octopus-core",
+ "pdfium-render",
+ "quick-xml 0.39.4",
+ "regex",
+ "reqwest",
+ "roxmltree",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+ "uuid",
+ "windows 0.62.2",
+ "wmi",
+ "zip",
 ]
 
 [[package]]
@@ -4782,6 +4773,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5947,6 +5944,20 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "zerotrie"
@@ -5983,15 +5994,21 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "4.6.1"
+version = "9.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1"
+checksum = "63e50f7b2212e4635244be3c363b53273d159f2523eb7db3096c1d2861c1b603"
 dependencies = [
- "arbitrary",
+ "constant_time_eq",
  "crc32fast",
  "flate2",
+ "getrandom 0.4.4",
  "indexmap 2.15.0",
+ "libc",
  "memchr",
+ "nix",
+ "typed-path",
+ "windows-sys 0.61.2",
+ "zeroize",
  "zopfli",
 ]
 
