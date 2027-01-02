@@ -1,0 +1,25 @@
+{
+  "identifier": "desktop",
+  "windows": ["main"],
+  "permissions": [
+    "allow-send-message",
+    "allow-answer-approval",
+    "allow-stop-chat",
+    "allow-new-chat",
+    "allow-load-settings",
+    "allow-save-settings",
+    "allow-chat-history",
+    "allow-skill-list",
+    "allow-skill-read",
+    "allow-skill-save",
+    "allow-skill-delete",
+    "allow-scheduled-alerts",
+    "allow-check-update",
+    "allow-skip-update",
+    "allow-install-update",
+    "allow-mesh-status",
+    "allow-terminal-start",
+    "allow-terminal-send",
+    "allow-terminal-stop"
+  ]
+}

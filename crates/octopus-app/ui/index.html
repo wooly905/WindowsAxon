@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Octopus</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="sidebar-top">
+      <strong class="brand"><span class="brand-mark" aria-hidden="true">O</span><span class="brand-name">Octopus</span></strong>
+      <button id="new-chat" class="primary"><span class="icon" aria-hidden="true">&#xE710;</span>New chat</button>
+    </div>
+    <section id="online-computers" aria-labelledby="online-computers-title" hidden>
+      <h2 id="online-computers-title">Computers</h2>
+      <p id="online-computers-status" role="status"></p>
+      <ul id="online-computer-list" aria-label="Online computers"></ul>
+      <p id="online-computers-empty" hidden>No other computers online.</p>
+    </section>
+    <nav class="dock" aria-label="Workspace">
+      <button data-view="chat" aria-current="page"><span class="icon" aria-hidden="true">&#xE8F2;</span>Chat</button>
+      <button data-view="history"><span class="icon" aria-hidden="true">&#xE81C;</span>History</button>
+      <button data-view="terminal"><span class="icon" aria-hidden="true">&#xE756;</span>Terminal</button>
+      <button data-view="settings"><span class="icon" aria-hidden="true">&#xE713;</span>Settings</button>
+    </nav>
+    <span class="version" id="version"></span>
+  </aside>
+
+  <main>
+    <section id="chat" class="page">
+      <header>
+        <h1 id="chat-title">Chat</h1>
+        <div class="chat-header-actions">
+          <span id="current-model"></span>
+          <button id="copy-conversation" class="copy-button" type="button" aria-label="Copy conversation to clipboard" title="Copy conversation" disabled>
+            <span class="icon" aria-hidden="true"></span>
+          </button>
+        </div>
+      </header>
+      <p id="schedule-warning" role="status" hidden></p>
+      <div id="conversation" role="log" aria-label="Conversation">
+        <div id="empty-chat">
+          <span class="icon" aria-hidden="true">&#xE8F2;</span>
+          <h2>Start a conversation</h2>
+          <p id="peer-hint" hidden>Select a computer or use <kbd>@computer</kbd> to send a remote request.</p>
+        </div>
+      </div>
+      <section id="approval" aria-labelledby="approval-title" hidden>
+        <h2 id="approval-title">Tool approval</h2>
+        <strong id="approval-name"></strong>
+        <p id="approval-note"></p>
+        <pre id="approval-arguments"></pre>
+        <div class="actions">
+          <button data-choice="deny">Deny</button>
+          <button data-choice="remember" id="remember">Allow for this chat</button>
+          <button data-choice="allow" class="primary">Allow once</button>
+        </div>
+      </section>
+      <form id="composer">
+        <label for="prompt" class="visually-hidden">Message</label>
+        <textarea id="prompt" rows="2" placeholder="Message Octopus" required></textarea>
+        <div class="actions">
+          <span id="chat-status" role="status"></span>
+          <button type="button" id="stop-chat" hidden>Stop</button>
+          <button id="send" class="primary">Send<span class="icon" aria-hidden="true">&#xE724;</span></button>
+        </div>
+      </form>
+    </section>
+
+    <section id="history" class="page" hidden>
+      <header><h1>History</h1></header>
+      <div id="history-turns"></div>
+    </section>
+
+    <section id="terminal" class="page" hidden>
+      <header>
+        <h1>Terminal</h1>
+        <div class="actions">
+          <button id="terminal-start" class="primary">Start PowerShell</button>
+          <button id="terminal-stop" disabled>Stop</button>
+        </div>
+      </header>
+      <pre id="terminal-output" tabindex="0" aria-label="PowerShell output"></pre>
+      <form id="terminal-form" class="actions">
+        <label for="terminal-input">PowerShell</label>
+        <input id="terminal-input" spellcheck="false" required disabled>
+        <button id="terminal-run" disabled>Run</button>
+      </form>
+    </section>
+
+    <section id="settings" class="page" hidden>
+      <header><h1>Settings</h1></header>
+      <div class="settings-body">
+        <nav class="settings-tabs" aria-label="Settings">
+          <button data-settings="models" aria-current="page">Models</button>
+          <button data-settings="approvals">Approvals</button>
+          <button data-settings="mcp">MCP</button>
+          <button data-settings="mesh">Networking</button>
+          <button data-settings="skills">Skills</button>
+          <button data-settings="appearance">Appearance</button>
+          <button data-settings="updates">Updates</button>
+        </nav>
+        <section id="appearance" aria-labelledby="palette-title" hidden>
+          <fieldset class="palette-picker">
+            <legend id="palette-title">Color theme</legend>
+            <div class="palette-options">
+              <label class="palette-option">
+                <input type="radio" name="color-palette" value="violet" checked>
+                <span class="palette-swatch" data-palette="violet" aria-hidden="true"></span>
+                <span>Violet</span>
+              </label>
+              <label class="palette-option">
+                <input type="radio" name="color-palette" value="ocean">
+                <span class="palette-swatch" data-palette="ocean" aria-hidden="true"></span>
+                <span>Ocean</span>
+              </label>
+              <label class="palette-option">
+                <input type="radio" name="color-palette" value="forest">
+                <span class="palette-swatch" data-palette="forest" aria-hidden="true"></span>
+                <span>Forest</span>
+              </label>
+              <label class="palette-option">
+                <input type="radio" name="color-palette" value="ember">
+                <span class="palette-swatch" data-palette="ember" aria-hidden="true"></span>
+                <span>Ember</span>
+              </label>
+              <label class="palette-option">
+                <input type="radio" name="color-palette" value="graphite">
+                <span class="palette-swatch" data-palette="graphite" aria-hidden="true"></span>
+                <span>Graphite</span>
+              </label>
+            </div>
+          </fieldset>
+          <p id="appearance-status" role="status"></p>
+        </section>
+        <form id="settings-form" novalidate>
+          <section id="models" class="fields">
+            <label>Base URL<input id="base-url" type="url" required></label>
+            <label>API
+              <select id="api">
+                <option>Automatic</option>
+                <option>ChatCompletions</option>
+                <option>Responses</option>
+              </select>
+            </label>
+            <label>Model<input id="model" list="model-list" required><datalist id="model-list"></datalist></label>
+            <label>API key<input id="api-key" type="password" autocomplete="new-password" spellcheck="false"></label>
+            <label class="inline-check" id="api-key-remove-field" hidden><input id="api-key-remove" type="checkbox"> Remove saved API key</label>
+            <label>Tool calling
+              <select id="step-mode"><option>Structured</option><option>Native</option></select>
+            </label>
+            <label>Personal instructions<textarea id="instructions" rows="4"></textarea></label>
+          </section>
+          <section id="approvals" class="fields" hidden>
+            <label>Approval level
+              <select id="approval-level">
+                <option>Ask</option>
+                <option>Read</option>
+                <option>Local</option>
+                <option>All</option>
+              </select>
+            </label>
+            <p id="approval-description"></p>
+            <label>Allowed private hosts<textarea id="private-hosts" rows="3" placeholder="One host per line"></textarea></label>
+          </section>
+          <section id="mcp" class="fields" hidden>
+            <label>Server<select id="mcp-server"></select></label>
+            <div class="actions">
+              <button id="mcp-new" type="button">Add</button>
+              <button id="mcp-remove" type="button">Remove</button>
+            </div>
+            <label>Selected server (JSON)<textarea id="mcp-json" rows="12" spellcheck="false"></textarea></label>
+          </section>
+          <section id="skills" class="fields" hidden>
+            <label>Skill<select id="skill-select"></select></label>
+            <label>Folder name<input id="skill-name" spellcheck="false"></label>
+            <label>SKILL.md<textarea id="skill-source" rows="12" spellcheck="false"></textarea></label>
+            <div class="actions">
+              <button id="skill-new" type="button">New skill</button>
+              <button id="skill-save" type="button">Save skill</button>
+              <button id="skill-delete" type="button">Remove skill</button>
+            </div>
+            <span id="skill-status" role="status"></span>
+          </section>
+          <section id="updates" class="fields" hidden>
+            <div class="actions">
+              <button id="update-check" type="button">Check for updates</button>
+              <button id="update-install" type="button" hidden>Install update</button>
+              <button id="update-skip" type="button" hidden>Skip this version</button>
+            </div>
+            <p id="update-status" role="status"></p>
+          </section>
+          <section id="mesh" class="fields" hidden>
+            <div>
+              <p id="mesh-status" role="status"></p>
+              <div id="mesh-raft-status" hidden>
+                <p id="mesh-raft-role"></p>
+                <p id="mesh-raft-commit"></p>
+                <pre id="mesh-raft-result" aria-label="Locally committed Raft result" hidden></pre>
+              </div>
+            </div>
+            <label>Mode
+              <select id="mesh-mode">
+                <option value="Disabled">Disabled</option>
+                <option value="CentralServer">Central Server</option>
+                <option value="PeerToPeer">Peer-to-Peer</option>
+              </select>
+            </label>
+            <label id="mesh-name-field">Node name<input id="mesh-name" placeholder="Computer name"></label>
+            <label id="mesh-url-field">Hub URL<input id="mesh-url" type="url" placeholder="wss://hub.example.com/ws"></label>
+            <label id="mesh-token-field">Hub token<input id="mesh-token" type="password" autocomplete="new-password" spellcheck="false"></label>
+            <label class="inline-check" id="mesh-token-remove-field" hidden><input id="mesh-token-remove" type="checkbox"> Remove token from this Hub</label>
+            <label id="mesh-key-field">Pair key<input id="mesh-key" type="password" autocomplete="new-password" spellcheck="false"></label>
+            <label id="mesh-raft-toggle" class="inline-check"><input id="mesh-raft-enabled" type="checkbox"> Enable Raft voting</label>
+            <div id="mesh-raft-fields" class="fields" hidden>
+              <label>Cluster ID<input id="mesh-cluster" spellcheck="false"></label>
+              <label>Local voter ID<input id="mesh-voter" spellcheck="false"></label>
+              <label>Fixed voter IDs<textarea id="mesh-voters" rows="4" placeholder="One voter ID per line" spellcheck="false"></textarea></label>
+            </div>
+          </section>
+          <div class="actions">
+            <button id="save-settings" class="primary">Save settings</button>
+            <span id="settings-status" role="status"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+  <span id="clipboard-status" class="visually-hidden" role="status"></span>
+</body>
+</html>

@@ -1,0 +1,7 @@
+[workspace]
+members = ["crates/octopus-core", "crates/octopus-mesh", "crates/octopus-hub", "crates/octopus-tools", "crates/octopus-app", "crates/octopus-elevated"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"

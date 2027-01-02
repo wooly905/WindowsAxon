@@ -1,0 +1,10 @@
+[package]
+name = "octopus-elevated"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+octopus-tools = { path = "../octopus-tools" }
+tokio = { version = "1", features = ["macros", "net", "rt"] }

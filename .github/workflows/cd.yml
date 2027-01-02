@@ -1,0 +1,133 @@
+name: CD
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Installer version (major.minor.patch)'
+        required: true
+        type: string
+      publish:
+        description: 'Create a draft release after packaging'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: octopus-release
+  cancel-in-progress: false
+
+env:
+  OCTOPUS_VERSION: ${{ inputs.version }}
+
+jobs:
+  verify:
+    name: Require successful CI
+    if: github.triggering_actor == 'wooly905' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate version and CI result
+        run: |
+          if ($env:OCTOPUS_VERSION -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+              throw 'Enter a version in major.minor.patch format.'
+          }
+          $passed = gh run list --repo $env:GITHUB_REPOSITORY --workflow ci.yml --branch main --commit $env:GITHUB_SHA --status success --limit 1 --json databaseId --jq length
+          if ($LASTEXITCODE -ne 0 -or [int]$passed -eq 0) {
+              throw "CI has not passed for $env:GITHUB_SHA."
+          }
+
+  package:
+    name: Package Windows ${{ matrix.arch }}
+    needs: verify
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    env:
+      OCTOPUS_ARCH: ${{ matrix.arch }}
+      OCTOPUS_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target $env:OCTOPUS_TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ matrix.target }}-
+
+      - name: Build installer and Hub
+        run: |
+          $pdfium = Join-Path $env:RUNNER_TEMP 'octopus-pdfium'
+          ./scripts/Get-Pdfium.ps1 -Architecture $env:OCTOPUS_ARCH -Destination $pdfium
+          ./crates/octopus-app/Package-Windows.ps1 -Target $env:OCTOPUS_TARGET -PdfiumDirectory $pdfium -Version $env:OCTOPUS_VERSION
+          cargo build --locked --release --target $env:OCTOPUS_TARGET -p octopus-hub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare release assets
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $release = Join-Path $metadata.target_directory "$env:OCTOPUS_TARGET/release"
+          $setups = @(Get-ChildItem -LiteralPath (Join-Path $release 'bundle/nsis') -Filter '*-setup.exe' -File)
+          if ($setups.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
+          $setup = $setups[0].FullName
+          $dist = (New-Item -ItemType Directory -Path 'dist').FullName
+          Copy-Item -LiteralPath $setup -Destination (Join-Path $dist "Octopus.App.win-$env:OCTOPUS_ARCH-setup.exe")
+          Copy-Item -LiteralPath (Join-Path $release 'octopus-hub.exe') -Destination (Join-Path $dist "Octopus.Hub.win-$env:OCTOPUS_ARCH.exe")
+          # Existing Rust installations look for this asset name during updates.
+          Copy-Item -LiteralPath $setup -Destination (Join-Path $dist "WindowsAxon.Rust.win-$env:OCTOPUS_ARCH-setup.exe")
+          foreach ($file in Get-ChildItem -LiteralPath $dist -Filter '*.exe' -File) {
+              $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$digest  $($file.Name)" | Set-Content -LiteralPath ($file.FullName + '.sha256') -Encoding ascii
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-win-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  draft:
+    name: Create Octopus draft release
+    if: inputs.publish
+    needs: package
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: octopus-win-*
+          merge-multiple: true
+          path: dist
+
+      - name: Create draft
+        run: |
+          $assets = (Get-ChildItem -LiteralPath 'dist' -File).FullName
+          gh release create "rust-v$env:OCTOPUS_VERSION" @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --draft --title "Octopus $env:OCTOPUS_VERSION" --generate-notes

@@ -1,0 +1,33 @@
+[package]
+name = "octopus-app"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+octopus-core = { path = "../octopus-core" }
+octopus-mesh = { path = "../octopus-mesh" }
+octopus-tools = { path = "../octopus-tools" }
+base64 = "0.22"
+fs2 = "0.4"
+futures-util = "0.3"
+jiff = { version = "0.2", features = ["serde"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "query", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

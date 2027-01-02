@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main, rustcode]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+    env:
+      OCTOPUS_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --target $env:OCTOPUS_TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ matrix.target }}-
+
+      - name: Check formatting
+        if: matrix.arch == 'x64'
+        run: cargo fmt --all --check
+
+      - name: Check ARM64 workspace
+        if: matrix.arch == 'arm64'
+        run: cargo check --workspace --locked --target $env:OCTOPUS_TARGET
+
+      - name: Test x64 workspace
+        if: matrix.arch == 'x64'
+        run: |
+          $pdfium = Join-Path $env:RUNNER_TEMP 'octopus-pdfium'
+          ./scripts/Get-Pdfium.ps1 -Architecture x64 -Destination $pdfium
+          $env:AXON_TEST_PDFIUM = Join-Path $pdfium 'bin/pdfium.dll'
+          cargo test --workspace --locked --release --target $env:OCTOPUS_TARGET
+
+      - uses: actions/setup-node@v5
+        if: matrix.arch == 'x64'
+        with:
+          node-version: 24
+
+      - name: Test desktop and Mesh
+        if: matrix.arch == 'x64'
+        run: |
+          cargo build --locked --release --target $env:OCTOPUS_TARGET -p octopus-app -p octopus-hub --features octopus-app/custom-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $release = Join-Path $metadata.target_directory "$env:OCTOPUS_TARGET/release"
+          $app = Join-Path $release 'octopus-app.exe'
+          $hub = Join-Path $release 'octopus-hub.exe'
+          node crates/octopus-app/tests/smoke.mjs $app --desktop-extras
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($mode in 'CentralServer', 'PeerToPeer', 'Raft') {
+              node crates/octopus-app/tests/mesh-transfer.mjs $mode $app $hub
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WindowsAxon Desktop",
+  "version": "0.2.0",
+  "identifier": "com.windowsaxon.desktop",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Octopus",
+        "create": false,
+        "width": 1120,
+        "height": 760,
+        "minWidth": 660,
+        "minHeight": 540,
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["mica"]
+        }
+      }
+    ],
+    "security": {
+      "capabilities": ["desktop"],
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/octopus.ico"],
+    "publisher": "WindowsAxon",
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/octopus.ico",
+        "uninstallerIcon": "icons/octopus.ico"
+      }
+    }
+  }
+}

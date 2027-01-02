@@ -1,0 +1,22 @@
+# Rust, Tauri and local packages
+/target/
+/dist/
+/publish/
+node_modules/
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+
+# Editor and operating system files
+.vs/
+.vscode/
+.idea/
+*.user
+*.log
+*.pdb
+*.swp
+.DS_Store
+Thumbs.db
+Desktop.ini
